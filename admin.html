@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=189', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=190', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v189</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v190</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -356,9 +356,11 @@ async function pqsSyncPending(fromTimer){
     var base=null;
     try{ base=await hpRestGetState(8000); }catch(e){ lastErr=String((e&&e.message)||e||''); }
     if(!base||!Object.keys(base).length) base=_stateCache;
-    if(!base||!Object.keys(base).length) lastErr=lastErr||'本机还没有云端数据缓存，请重新登录后台';
-    else{
-      var merged=Object.assign({},base);
+    /* v190：云端行读不到、本机缓存也为空时，不再放弃写入 —— 用 upsert 新建行。
+       旧版这里直接 else 跳过，形成「永远只存本机、云端一行都没有」的死锁，
+       员工端自然永远拉不到后台新模板。只写 huipu_sys_v1，不覆盖其它云键。 */
+    {
+      var merged=Object.assign({},base||{});
       var sys=Object.assign({},merged[SYS_KEY]||{});
       sys.settings=Object.assign({},sys.settings||{});
       sys.settings.pqs=pend.o;
@@ -2440,13 +2442,13 @@ function renderPqs(M){
   var _lastSave;
   try{
     var _sa=p._savedAt?new Date(p._savedAt):null;
-    if(_sa&&!isNaN(_sa.getTime())) _lastSave='云端上次保存：'+_sa.toLocaleString('zh-CN',{hour12:false});
-    else if(Object.keys(p).length) _lastSave='云端已有模板（旧版保存、无时间戳）；点保存后显示精确时间';
+    if(_sa&&!isNaN(_sa.getTime())) _lastSave='模板编辑时间：'+_sa.toLocaleString('zh-CN',{hour12:false})+'（云端是否写入看右侧状态条 / 点「云端自检」确认）';
+    else if(Object.keys(p).length) _lastSave='已有模板（旧版保存、无时间戳）；点保存后显示精确时间';
     else _lastSave='尚无保存记录（修改后点保存）';
   }catch(e){ _lastSave='尚无保存记录（修改后点保存）'; }
   function fld(f){
     var k=f[0],lab=f[1],typ=f[2]||''; var v=p[k]==null?'':p[k];
-    if(typ==='ta') return '<label>'+esc(lab)+'<textarea id="pq_'+k+'" rows="'+(k==='labels'?5:4)+'" style="grid-column:span 2">'+esc(v)+'</textarea></label>';
+    if(typ==='ta') return '<label>'+esc(lab)+'<textarea id="pq_'+k+'" rows="'+(k==='extraCost'?8:(k==='labels'?5:4))+'" style="grid-column:span 2'+(k==='extraCost'?';min-height:150px':'')+'">'+esc(v)+'</textarea></label>';
     if(typ==='sel'){
       var _o=Array.isArray(f[3])?f[3]:['Ready For Production','Under Tooling','Design Stage'];
       return '<label>'+esc(lab)+'<select id="pq_'+k+'">'+_o.map(function(x){ var a=String(x).split('|'), val=a[0], lb=a[1]||a[0]; return '<option value="'+esc(val)+'"'+(val===v?' selected':'')+'>'+esc(lb)+'</option>'; }).join('')+'</select></label>';
@@ -2490,7 +2492,7 @@ function renderPqs(M){
     +'<div class="bar"><label style="width:52px;flex:none">主图</label><input type="file" id="pq_pic1" accept="image/*" style="flex:0 1 260px"><button class="btn sm ghost" id="pq_pic1_clr">清除主图</button><span id="pq_picture_state" class="hint">'+(p.picture?'已设置主图':'未设置主图（前端自动取资料库图片）')+'</span></div>'
     +'<div class="bar"><label style="width:52px;flex:none">副图</label><input type="file" id="pq_pic2" accept="image/*" style="flex:0 1 260px"><button class="btn sm ghost" id="pq_pic2_clr">清除副图</button><span id="pq_picture2_state" class="hint">'+(p.picture2?'已设置副图':'未设置副图')+'</span></div>'
     +'<div id="pqsPicPrev" style="display:flex;gap:14px;align-items:flex-start;margin:8px 0;min-height:20px"></div>'
-    +'<div class="bar" style="margin-top:14px;flex-wrap:wrap;align-items:center;gap:10px"><button class="btn" id="pqSave">💾 保存模板到云端</button><span id="pqSaveState" style="font-size:12.5px;font-weight:700;min-width:210px;color:#666">'+esc(_lastSave)+'</span><span class="hint">保存后员工端刷新（或 1 分钟内自动同步）即按本页内容显示整张单品报价单</span></div></div>';
+    +'<div class="bar" style="margin-top:14px;flex-wrap:wrap;align-items:center;gap:10px"><button class="btn" id="pqSave">💾 保存模板到云端</button><button class="btn sm ghost" id="pqProbe">🔍 云端自检</button><span id="pqSaveState" style="font-size:12.5px;font-weight:700;min-width:210px;color:#666">'+esc(_lastSave)+'</span><span class="hint">保存后员工端点「↻ 同步模板」或等 1 分钟自动同步；点「云端自检」可确认模板是否真的写进数据库</span></div></div>';
   M.innerHTML=h;
   pqsInitProducts(p);
   pqsRenderPicPrev();
@@ -2507,6 +2509,25 @@ function renderPqs(M){
   $("pq_pic1_clr").onclick=function(){ pqsSetPic('picture',''); };
   $("pq_pic2").onchange=function(){ var f=this.files&&this.files[0]; if(!f) return; var self=this; pqsReadImage(f,function(u){ pqsSetPic('picture2',u); }); self.value=''; };
   $("pq_pic2_clr").onclick=function(){ pqsSetPic('picture2',''); };
+  /* v190：云端自检 —— 直接回答「我改的到底存进数据库没有」 */
+  $("pqProbe").onclick=async function(){
+    var b=this; b.disabled=true;
+    pqsState('⏳ 正在检测云端数据库…','#1F4E79');
+    try{
+      var tok=hpRestTok();
+      if(!tok){ pqsState('❌ 本地登录凭证缺失：请重新登录后台后再自检','#c5221f'); return; }
+      var st=await hpRestGetState(12000);
+      if(!st||!Object.keys(st).length){ pqsState('⚠ 云端已连通，但数据库里还没有数据行：点「💾 保存模板到云端」后系统会自动新建','#9a5b00'); return; }
+      var sys=st[SYS_KEY]||{}; var p=(sys.settings||{}).pqs||{};
+      var ec=String(p.extraCost||'').split('\n').filter(function(x){return String(x).trim();});
+      var dbn=Array.isArray(p.pqsDb)?p.pqsDb.length:0;
+      var prn=Array.isArray(p.products)?p.products.length:0;
+      pqsState('✅ 云端已连通：'+Object.keys(st).length+' 个云键 · 模板版本 '+(p._savedAt||'无')+' · 额外费用 '+ec.length+' 行 · 产品页 '+prn+' · 独立资料库 '+dbn+' 条','#1a7a3c');
+      try{ badge('✅ 云端自检通过：数据库可读，模板字段已确认',true,8000); }catch(e){}
+    }catch(e){
+      pqsState('❌ 云端读取失败：'+String((e&&e.message)||e).slice(0,100),'#c5221f');
+    }finally{ b.disabled=false; }
+  };
   $("pqSave").onclick=async function(){
     var btn=this, st=$("pqSaveState");
     if(btn.disabled) return;
@@ -2621,7 +2642,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 189, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 190, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
