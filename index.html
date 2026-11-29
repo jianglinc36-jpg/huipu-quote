@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v205</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v206</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -2018,8 +2018,9 @@ async function _doPushCloudCore(){
       Object.keys(limg).forEach(m=>{ if(!(m in cimg)&&((cdb2.custom&&cdb2.custom[m])||(cdb2.overrides&&cdb2.overrides[m]))) payload.data["huipu_dbimg_m_"+m]=limg[m]; });
       // v153：huipu_sys_v1（固定参数模板/功能开关/系统设置）只由后台管理，前端只读。
       // 本机 sys 一旦是旧版（缺 dbTemplates），推送会把云端模板整体抹掉 → 一律以云端为准。
-      // v205：锁键前端永不回传，固定参数模板绝不可能由员工端推送改动。
-      try{ delete payload.data["huipu_tpl_lock_v1"]; }catch(e){}
+      // v206：权威锁键前端只读、只回写——上一版 delete 会让整行更新把云端锁抹掉，
+      // 固定参数模板因此失去保护。整行 update 时必须原样保留云端锁副本。
+      try{ if(rows&&rows.data&&rows.data["huipu_tpl_lock_v1"]) payload.data["huipu_tpl_lock_v1"]=rows.data["huipu_tpl_lock_v1"]; }catch(e){}
       if(rows&&rows.data&&rows.data["huipu_sys_v1"]) payload.data["huipu_sys_v1"]=rows.data["huipu_sys_v1"];
     }catch(e){ console.warn("specCands/imgs preserve failed", e); }
     if(rows){
@@ -3166,6 +3167,9 @@ function scrubSpecValues(it){
   let ch=false;
   it.specRows.forEach(r=>{
     if(!r||!r[0]||!r[1]) return;
+    /* v206：候选串净化只针对资料库结构化 6 行；模板附加固定行（认证/保修/电机等）
+       的候选串要原样展示，不能被截成第一个候选。 */
+    if(typeof isStructuredSpecKey==="function" && !isStructuredSpecKey(r[0])) return;
     let cands=null;
     try{ cands=specValCands(r[0], it); }catch(e){ cands=[]; }
     const raw=String(r[1]);
@@ -3416,15 +3420,8 @@ function templateSpecRows(it){
       const cn=TPL_FIELD_CN[k]; if(!cn||p[k]==null||!String(p[k]).trim()) return;
       db[specGroupKey(cn)]=String(p[k]).trim(); exact[specGroupKey(cn)+"|"+normSpecKey(cn)]=String(p[k]).trim();
     });
-    String(p.spec_text||"").split("\n").forEach(l=>{
-      if(!l.trim()) return; const kv=parseLineKV(l); if(!kv||!kv[0]) return;
-      if(typeof isPackKey==="function" && isPackKey(kv[0])) return;   // 装箱信息不进规格列
-      const k=specGroupKey(kv[0]); if(!k) return;
-      const v=String(kv[1]||"").trim(); if(!v) return;
-      if(!db[k]) db[k]=v;
-      // 同一参数存在中英两行时，记住「参数名与模板完全一致」的那一行的值（优先采用）
-      if(!exact[k+"|"+normSpecKey(kv[0])]) exact[k+"|"+normSpecKey(kv[0])]=v;
-    });
+    /* v206：不再读 p.spec_text 长文本——规格列只认资料库结构化字段 + 模板固定行，
+       彻底切断「两个数据库」混进同一列的路。 */
   }
   const rows=[], seen=new Set();
   const add=(name,tplVal)=>{
@@ -3434,32 +3431,72 @@ function templateSpecRows(it){
   };
   const F=t.fields||{};
   TPL_SPEC_ORDER.forEach(k=>{ if(F[k]!=null&&String(F[k]).trim()!=="") add(TPL_FIELD_CN[k]||k, F[k]); });
-  /* v204：规格列只保留资料库结构化字段（电压/功率/风速/档位/频率/材质）。
-     旧版把 t.spec（后台模板里 15 行长文本：Color / Power Cord / Motor type / MEAS…）
-     和 t.customFields 也灌进规格列，与资料库 struct 字段重复，导致同一型号被刷成十几行、
-     两个型号看起来一模一样。现不再追加长文本行；装箱信息本就走 pack 侧，不受影响。 */
+  /* v206：补上恢复后的「固定参数模板」附加行（spec + customFields）。
+     旧版（v204）把这些行全部剥掉，导致后台恢复了电机/保修/认证等参数，前端规格列仍只有 6 行。
+     这里只取当前产品绑定模板的附加行，不读资料库 spec_text 长文本，避免两套来源串在一起。 */
+  hpTplExtraRows(it).forEach(r=>{
+    const k=specGroupKey(r[0]); if(!k||seen.has(k)) return;
+    seen.add(k); rows.push([r[0],r[1]]);
+  });
   return rows;
 }
-/* v204：规格列只保留「资料库结构化字段」——电压/功率/风速/档位/频率/材质。
-   把历史条目里从 t.spec / spec_text 灌进来的长文本行裁掉，保留用户手改过的结构化值。
-   幂等：已符合规则返回 false。装箱信息（pack）不在此列，绝不动。 */
+/* v206：模板附加参数行 = 后台固定参数模板里除 6 个结构化字段之外的全部固定行。
+   值优先沿用条目当前值（保留用户手改），缺失才用模板里的候选串原样展示。 */
+function hpTplExtraRows(it){
+  const t=tplForItem(it); if(!t) return [];
+  const cur={};
+  ((it&&it.specRows)||[]).forEach(r=>{
+    if(!r||!r[0]) return;
+    const k=specGroupKey(r[0]), v=String(r[1]==null?'':r[1]).trim();
+    if(k&&v&&!cur[k]) cur[k]=v;
+  });
+  const out=[], seen=new Set();
+  const add=(name,val)=>{
+    const k=specGroupKey(name); if(!k||seen.has(k)) return;
+    if(TPL_STRUCT_GROUPS.indexOf(k)>=0) return;   // 结构化 6 行由调用方负责
+    const v=cur[k] || cleanVal(val);
+    if(!v) return;
+    seen.add(k); out.push([String(name).trim(), v]);
+  };
+  (t.spec||[]).forEach(r=>{ if(r&&r[0]) add(r[0],r[1]); });
+  (t.customFields||[]).forEach(r=>{ if(r&&r[0]) add(r[0],r[1]); });
+  return out;
+}
+/* v206：结构化 6 行的分组键（用于区分「资料库结构化字段」与「模板附加固定行」） */
+const TPL_STRUCT_GROUPS=['voltage','power','windspeed','gears','frequency','material'].map(k=>specGroupKey(TPL_FIELD_CN[k]||k));
+function isStructuredSpecKey(name){ try{ return TPL_STRUCT_GROUPS.indexOf(specGroupKey(name))>=0; }catch(e){ return false; } }
+/* v206：规格列 = 资料库结构化 6 行 + 当前产品绑定模板的全部附加固定行。
+   - 结构化行只取资料库字段（不再灌 spec_text 长文本），当前值优先，保留用户手改；
+   - 附加行只取模板 spec/customFields（认证/保修/电机等），当前值优先，缺失才用模板值；
+   - 幂等；装箱信息（pack）不在此列，绝不动。 */
 function hpTrimSpecStructured(it){
   if(!it || !Array.isArray(it.specRows)) return false;
-  const allow=['voltage','power','windspeed','gears','frequency','material'].map(k=>specGroupKey(TPL_FIELD_CN[k]||k));
   const p=(it.model)? (function(){try{return effProduct(it.model);}catch(e){return null;}})() : null;
   const cur={};
   it.specRows.forEach(r=>{ if(!r||!r[0]) return; const g=specGroupKey(r[0]); const v=String(r[1]==null?'':r[1]).trim(); if(v&&!cur[g]) cur[g]=v; });
   const out=[];
   ['voltage','power','windspeed','gears','frequency','material'].forEach(k=>{
     const cn=TPL_FIELD_CN[k]||k, g=specGroupKey(cn);
-    if(allow.indexOf(g)<0) return;
     let v=cur[g]||'';                                  // 优先当前值（含用户手改）
     if(!v && p && p[k]!=null) v=String(p[k]).trim();    // 缺失才从资料库补
     if(v) out.push([cn, cleanVal(v)]);
   });
+  hpTplExtraRows(it).forEach(r=>{ if(!out.some(x=>specGroupKey(x[0])===specGroupKey(r[0]))) out.push(r); });
   const nw=specOrderVoltageFirst(out);
   if(JSON.stringify(nw)===JSON.stringify(it.specRows)) return false;
   it.specRows=nw; it.spec=rowsToText(nw); return true;
+}
+/* v206：后台模板同步后，把新增/恢复的模板固定行补进已有条目（不改结构化值、不改 pack）。
+   由 pv90SyncSys 每次拉取后调用；已符合规则时完全不动。 */
+function hpEnsureTplSpecRows(){
+  let ch=false;
+  try{ (items||[]).forEach(it=>{ if(it&&hpTrimSpecStructured(it)) ch=true; }); }catch(e){ return false; }
+  if(!ch) return false;
+  try{ saveJSON(ITEMS_KEY,items); }catch(e){}
+  try{ persistAll(); }catch(e){}
+  try{ renderItems(); }catch(e){}
+  try{ renderPreview(); }catch(e){}
+  return true;
 }
 /* 某型号的「模板+资料库」指纹：不含条目手动值，用于判断是否需要同步 */
 function tplSigForModel(model, tpl){
@@ -6216,6 +6253,8 @@ async function pv90SyncSys(){
       }
     }catch(e){}
     try{ if(TPL_SET&&Array.isArray(TPL_SET.dbTemplates)) saveJSON("huipu_tpl_cache_v1",TPL_SET); }catch(e){}
+    /* v206：模板恢复/更新后，把模板附加固定行补进已有报价条目（保留手改值与装箱信息） */
+    try{ hpEnsureTplSpecRows(); }catch(e){}
     pv90ApplyFeatures(sys.features||{});
     try{
       // v136：模板拿到后，等清单加载完成再按模板重建一次（最多等 12 秒，避免时序问题）
@@ -6255,8 +6294,9 @@ doPushCloud = async function(){
       // v153：huipu_sys_v1（模板/功能开关/系统设置）只由后台管理，前端只读——一律以云端为准，
       // 防止本机旧 sys（缺 dbTemplates）把后台模板整体抹掉
       if(ex["huipu_sys_v1"]) merged["huipu_sys_v1"]=ex["huipu_sys_v1"];
-      // v205：权威模板锁键前端永不回传，固定参数模板绝不可能由报价端推送改动
-      try{ delete merged["huipu_tpl_lock_v1"]; }catch(e){}
+      // v206：权威模板锁键前端只读——绝不能从整行更新里删掉，否则云端锁被抹除，
+      // 固定参数模板就失去防篡改保护（员工端永不可能改它，但必须原样带回）。
+      try{ if(ex["huipu_tpl_lock_v1"]) merged["huipu_tpl_lock_v1"]=ex["huipu_tpl_lock_v1"]; }catch(e){}
     }catch(e){}
     const payload={ workspace_id:WS_ID, owner_id:WS.uid, data:merged, updated_at:new Date().toISOString() };
     if(st&&st.data){ const { error }=await cloud.database.from("quotation_state").update(payload).eq("workspace_id",WS_ID); if(error) throw error; }
@@ -6286,7 +6326,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=205', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=206', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6484,7 +6524,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 205;
+  var APP_VER = 206;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
