@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v201</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v202</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -5245,12 +5245,59 @@ async function sanitizeExportImages(root){
     setTimeout(done,6000);
   })));
 }
+/* v202：根治「导出后图片变形」。本地 html2canvas 构建完全不解析 object-fit：
+   预览里浏览器按 object-fit:contain 等比居中显示，导出时却把原图硬拉满 img 元素框；
+   元素框（约 300×282，接近正方形）与吹风机原图（竖长）比例差很多 → 导出图被横向拉宽。
+   导出前把每张图预绘成「与元素框同尺寸、已按比例居中留白」的 PNG，
+   这样即便 html2canvas 按框绘制也不会变形。只改导出时的 DOM，导出后随重渲染恢复。 */
+async function hpLetterboxForExport(root){
+  if(!root) return;
+  var list=Array.prototype.slice.call(root.querySelectorAll('img.cellimg, img.pqsplug'))
+    .filter(function(im){ return im && im.dataset && im.dataset.hpLb!=='1'; });
+  if(!list.length) return;
+  await Promise.all(list.map(function(im){
+    return new Promise(function(res){
+      if(im.complete){ res(); return; }
+      var t=setTimeout(res,2500);
+      im.onload=function(){ clearTimeout(t); res(); };
+      im.onerror=function(){ clearTimeout(t); res(); };
+    });
+  }));
+  await Promise.all(list.map(function(im){
+    return new Promise(function(res){
+      try{
+        var w=im.naturalWidth||0, h=im.naturalHeight||0;
+        var bw=im.offsetWidth||0, bh=im.offsetHeight||0;
+        var src=im.getAttribute('src')||'';
+        if(!w||!h||!bw||!bh||!src){ res(); return; }
+        var c=document.createElement('canvas'); c.width=bw; c.height=bh;
+        var x=c.getContext('2d');
+        x.fillStyle='#ffffff'; x.fillRect(0,0,bw,bh);
+        try{ x.imageSmoothingEnabled=true; x.imageSmoothingQuality='high'; }catch(_){}
+        var r=Math.min(bw/w,bh/h), dw=Math.max(1,Math.round(w*r)), dh=Math.max(1,Math.round(h*r));
+        x.drawImage(im, Math.round((bw-dw)/2), Math.round((bh-dh)/2), dw, dh);
+        var out=c.toDataURL('image/png');
+        if(!out||out.indexOf('data:image/png')!==0){ res(); return; }
+        im.dataset.hpLb='1';
+        im.style.setProperty('object-fit','fill','important');
+        im.style.setProperty('object-position','center','important');
+        im.style.setProperty('width',bw+'px','important');
+        im.style.setProperty('height',bh+'px','important');
+        im.style.setProperty('max-width','none','important');
+        var done=function(){ res(); };
+        im.onload=done; im.onerror=done; im.src=out; setTimeout(done,2000);
+      }catch(e){ res(); }
+    });
+  }));
+  await new Promise(function(r){ setTimeout(r,120); });
+}
 async function exportPdfFile(){
   /* v165：PQS 横版独立导出——不调用 saveQuoteSnapshot / dedupeItemSmart / archivePdfBlob，
      绝不改动 items、报价单存档与任何共享参数，保证 PQS 操作不影响之前的报价单数据。 */
   if(typeof window.hpPqsActive==='function' && window.hpPqsActive() && typeof window.hpPqsExport==='function'){
     window.__hpPdfTools={ ensurePdfLibs:ensurePdfLibs, sanitizeExportImages:sanitizeExportImages,
       flattenWhite:flattenWhite, safeHtml2canvas:safeHtml2canvas, safeHtml2canvasHD:safeHtml2canvasHD, triggerDownload:triggerDownload,
+      hpLetterboxForExport:hpLetterboxForExport,
       syncBadge:syncBadge, hpToast:hpToast, hpAlert:hpAlert };
     return await window.hpPqsExport();
   }
@@ -5297,6 +5344,8 @@ async function exportPdfFile(){
     };
     // 连续视图：整页截图后按「产品行」智能分页（不切断产品行、不留大空白）
     const cont=el.querySelector('.pv-cont')||el;
+    /* v202：同上，标准报价单导出也先把 object-fit 图预绘成同尺寸留白图 */
+    try{ await Promise.race([ hpLetterboxForExport(cont), new Promise(r=>setTimeout(r,9000)) ]); }catch(e){}
     let canvas=null;
     try{ canvas=await Promise.race([ shoot(cont), new Promise((_,rej)=>setTimeout(()=>rej(new Error("整页截图超时")),60000)) ]); }
     catch(e1){ canvas=await Promise.race([ shoot(cont,true), new Promise((_,rej)=>setTimeout(()=>rej(new Error("整页重试仍失败")),60000)) ]); }
@@ -6189,7 +6238,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=201', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=202', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6387,7 +6436,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 201;
+  var APP_VER = 202;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
@@ -7639,6 +7688,8 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         }catch(e){}
         await new Promise(function(r){ setTimeout(r,180); });
         var cont=pv.querySelector('.pv-cont')||pv;
+        /* v202：预览靠 object-fit:contain 等比显示，html2canvas 不认识它 → 导出前预绘留白图 */
+        try{ if(T.hpLetterboxForExport) await Promise.race([ T.hpLetterboxForExport(cont), new Promise(function(r){setTimeout(r,9000);}) ]); }catch(e){}
         var _hd=await (T.safeHtml2canvasHD? T.safeHtml2canvasHD(cont) : T.safeHtml2canvas(cont));
         var canvas=(_hd&&_hd.canvas)?_hd.canvas:_hd;
         var _scale=(_hd&&_hd.scale)?_hd.scale:0;
