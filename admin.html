@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=204', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=205', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v204</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v205</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -162,6 +162,23 @@ var APP_URL = location.origin + location.pathname.replace(/admin\.html.*$/,"");
 var WS_ID = "WS_HUIPU";
 var OWNER_PHONE = "15967448116";
 var DB_KEY = "huipu_db_v1", DBIMG_KEY = "huipu_dbimg_v1", SYS_KEY = "huipu_sys_v1";
+/* v205 固定参数模板防篡改：权威锁在云端独立键 huipu_tpl_lock_v1，只有「固定参数模板」页主动保存才更新。
+   任何其它链路（后台系统设置/功能开关/分类改名、员工端推送、自动补齐）写 SYS 时，
+   都会被 tplGuardSys() 强制把 dbTemplates 恢复成锁里的权威版本；只有 saveSys(true) 显式解锁才允许改模板。 */
+var TPL_LOCK_KEY = "huipu_tpl_lock_v1";
+function tplGuardSys(sys,lock){
+  if(!sys) return; lock=lock||(_stateCache&&_stateCache[TPL_LOCK_KEY]);
+  if(!lock||!Array.isArray(lock.dbTemplates)||!lock.dbTemplates.length) return;
+  sys.settings=sys.settings||{};
+  /* 内容比对：与权威锁副本不一致 = 模板被非授权链路改动 → 静默还原；一致则原样放行。
+     不依赖哈希算法，ngrok/跨端/脚本写锁都可靠。 */
+  var cur, auth;
+  try{ cur=JSON.stringify(sys.settings.dbTemplates); auth=JSON.stringify(lock.dbTemplates); }catch(e){ return; }
+  if(cur!==auth){
+    sys.settings.dbTemplates=JSON.parse(JSON.stringify(lock.dbTemplates));
+    if(lock.dbTemplateDefault) sys.settings.dbTemplateDefault=lock.dbTemplateDefault;
+  }
+}
 /* ===== 独立 Supabase 云端（替代 WorkBuddy 平台云端；可在任意域名/永久托管下登录并实时同步）=====
    配置：把下面 SUPABASE_URL / SUPABASE_ANON 换成你自己的 Supabase 项目即可。 */
 var SUPABASE_URL = "https://viocphguqimuiobehbqg.supabase.co";
@@ -392,6 +409,8 @@ async function pqsSyncPending(fromTimer){
       var sys=Object.assign({},(_stateCache[SYS_KEY]||{}));
       sys.settings=Object.assign({},sys.settings||{});
       sys.settings.pqs=pend.o;
+      /* v205：单品报价单保存只写 pqs，固定参数模板 dbTemplates 一律以权威锁为准，绝不随 PQS 写入改动 */
+      tplGuardSys(sys);
       var patch={}; patch[SYS_KEY]=sys;
       try{
         await writeStateKeys(patch);
@@ -683,7 +702,9 @@ async function loadSysAndDb(){
       }
     }catch(e){} })();
     SYS=st[SYS_KEY]||{features:{},settings:{}};
-    await tplEnsureCats(); // v155：按分类补齐独立模板（只补一次，绝不覆盖用户已建模板）
+    /* v205：加载即用权威锁校准固定参数模板 —— 万一云端被非授权链路改过，打开后台即刻自愈还原 */
+    tplGuardSys(SYS,st[TPL_LOCK_KEY]);
+    await tplEnsureCats(); // v155：按分类补齐独立模板（v205 起受权威锁约束，已有锁则不再补）
     tplBackupOnce(); // v154：每天首次打开后台自动备份模板快照（当天已有则跳过）
   }catch(e){
     /* v191：云端读不到时，用上次成功读取的本机快照把界面填回去，并明确告诉用户
@@ -737,8 +758,19 @@ async function saveDb(){
   patch[DB_KEY]=dbOut; // v158：图片不再随资料库整键保存（已按型号独立键）
   return saveDbAsync(patch,'资料库已保存');
 }
-async function saveSys(){
-  await writeStateKeys((function(){ var p={}; p[SYS_KEY]=SYS; return p; })());
+/* v205：allowTplWrite=true 仅由「固定参数模板」页的主动保存调用。
+   其余所有路径（功能开关/系统设置/分类改名/自动补齐…）走守护：写前把模板还原成权威锁版本，
+   从根本上杜绝任何非授权链路改动固定参数。 */
+async function saveSys(allowTplWrite){
+  if(allowTplWrite===true){
+    // 模板页合法写入：把当前模板作为新权威副本同步进锁（内容一致，后续守护放行）
+    SYS.settings=SYS.settings||{};
+    var lock={sig:'',savedAt:new Date().toISOString(),dbTemplates:JSON.parse(JSON.stringify(SYS.settings.dbTemplates||[])),dbTemplateDefault:(SYS.settings.dbTemplateDefault||""),note:'v205 权威模板锁：仅后台固定参数模板页主动保存时更新'};
+    await writeStateKeys((function(){ var p={}; p[SYS_KEY]=SYS; p[TPL_LOCK_KEY]=lock; return p; })());
+  }else{
+    tplGuardSys(SYS);
+    await writeStateKeys((function(){ var p={}; p[SYS_KEY]=SYS; return p; })());
+  }
 }
 /* v155：按分类自动补齐独立参数模板。
    用户点名的类别（干手器 / 折叠吹风机 / 干肤器）以及资料库中存在但没有同名模板的
@@ -748,6 +780,8 @@ async function saveSys(){
 var CAT_TPL_SEED="huipu_cat_tpl_seeded_v155";
 async function tplEnsureCats(){
   try{
+    /* v205：只要存在权威模板锁，就绝不自动补齐/新增任何模板 —— 固定参数只能由模板页主动改 */
+    if((_stateCache&&_stateCache[TPL_LOCK_KEY])) return;
     var S=SYS.settings=SYS.settings||{};
     if(S[CAT_TPL_SEED]) return;
     S[CAT_TPL_SEED]=true;
@@ -1754,7 +1788,7 @@ function openTemplate(){
     // v143：模板「所见即所存」，候选值留在本模板内，不写全局候选池、不影响其他模板
     list.push({name:nm.trim(),fields:t2.fields,customFields:t2.customFields,spec:t2.spec});
     _tplIdx=list.length-1;
-    try{ await saveSys(); badge("已保存新模板「"+nm.trim()+"」 ✓（候选值仅属于本模板）",true); openTemplate(); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
+    try{ await saveSys(true); badge("已保存新模板「"+nm.trim()+"」 ✓（候选值仅属于本模板）",true); openTemplate(); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
   $("tplRestore").onclick=async function(){
     try{
@@ -1769,13 +1803,13 @@ function openTemplate(){
       SYS.settings.dbTemplates=bak.dbTemplates;
       if(bak.dbTemplateDefault) SYS.settings.dbTemplateDefault=bak.dbTemplateDefault;
       if(bak.dbCats) SYS.settings.dbCats=bak.dbCats;
-      await saveSys();
+      await saveSys(true);
       badge("已恢复 "+pick+" 的模板备份 ✓",true); openTemplate();
     }catch(e){ alert("恢复失败："+(e.message||e)); }
   };
   $("tplDefault").onclick=async function(){
     SYS.settings.dbTemplateDefault=list[_tplIdx].name;
-    try{ await saveSys(); badge("默认模板已设为「"+list[_tplIdx].name+"」 ✓",true); openTemplate(); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
+    try{ await saveSys(true); badge("默认模板已设为「"+list[_tplIdx].name+"」 ✓",true); openTemplate(); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
   $("tplDel").onclick=async function(){
     if(list.length<=1){ alert("至少保留一套模板"); return; }
@@ -1783,7 +1817,7 @@ function openTemplate(){
     var delName=list[_tplIdx].name;
     list.splice(_tplIdx,1); _tplIdx=0;
     if(SYS.settings.dbTemplateDefault===delName) delete SYS.settings.dbTemplateDefault;
-    try{ await saveSys(); badge("模板已删除 ✓",true); openTemplate(); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
+    try{ await saveSys(true); badge("模板已删除 ✓",true); openTemplate(); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
   $("tpSave").onclick=async function(){
     var t2=readTplInputs();
@@ -1795,7 +1829,7 @@ function openTemplate(){
       SYS.settings.dbTemplate={fields:lf,customFields:t2.customFields,spec:t2.spec};
     }
     try{
-      await saveSys();
+      await saveSys(true);
       closeModal(); badge("模板「"+list[_tplIdx].name+"」已保存 ✓（候选值仅属于本模板）",true);
     }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
@@ -2876,7 +2910,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 204, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 205, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
