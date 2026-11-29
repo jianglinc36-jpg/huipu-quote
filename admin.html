@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=191', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=192', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v191</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v192</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -657,7 +657,8 @@ async function saveImgForModel(m,url){
 async function loadSysAndDb(){
   try{
     var st=await readState();
-    DB=st[DB_KEY]||{overrides:{},custom:{},specLib:[]};
+    DB=st[DB_KEY]||{overrides:{},custom:{},specLib:[],deleted:{}};
+    DB.deleted=DB.deleted||{};
     // v158：图片改为按型号独立键（huipu_dbimg_m_型号），旧键 huipu_dbimg_v1 只读回填并一次性迁移拆散
     var imgs={}, _legacy=st[DBIMG_KEY]||{};
     Object.keys(st).forEach(function(k){ if(k.indexOf(IMG_PFX)===0){ var mm=k.slice(IMG_PFX.length); if(st[k]) imgs[mm]=st[k]; } });
@@ -678,7 +679,8 @@ async function loadSysAndDb(){
        「数据没丢，只是暂时读不到」，避免用户面对空表单误以为数据被删、更避免误点保存。 */
     var _bk=stateBakRead();
     if(_bk&&_bk.st){
-      DB=_bk.st[DB_KEY]||{overrides:{},custom:{},specLib:[]};
+      DB=_bk.st[DB_KEY]||{overrides:{},custom:{},specLib:[],deleted:{}};
+      DB.deleted=DB.deleted||{};
       SYS=_bk.st[SYS_KEY]||{features:{},settings:{}};
       window.__hpStateFromBak=true;
       try{ badge('⚠ 云端暂时读不到，已显示本机上次备份（'+stateBakAge()+'）。数据没丢；请先退出重新登录再刷新，期间不要点保存。',false,14000); }catch(_){ }
@@ -691,10 +693,11 @@ async function loadSysAndDb(){
 function splitDbImages(){
   var imgs={},ov={};
   Object.keys(DB.overrides||{}).forEach(function(m){
+    if(DB.deleted&&DB.deleted[m]) return; /* v192：彻底删除的型号不落盘，防孤儿图复活 */
     var o=DB.overrides[m]||{};
     if(o.img){ imgs[m]=o.img; var c=Object.assign({},o); delete c.img; ov[m]=c; } else ov[m]=o;
   });
-  return {db:{overrides:ov,custom:DB.custom||{},specLib:DB.specLib||[]},imgs:imgs};
+  return {db:{overrides:ov,custom:DB.custom||{},specLib:DB.specLib||[],deleted:DB.deleted||{}},imgs:imgs};
 }
 async function saveDb(){
   var s=splitDbImages();
@@ -790,6 +793,7 @@ async function tplBackupOnce(){
   }catch(e){}finally{ _tplBaking=false; }
 }
 function effProduct(m){
+  if(DB.deleted&&DB.deleted[m]) return null; /* v192：彻底删除的型号从所有列表 / 下拉永久移除 */
   var cus=DB.custom[m],b=PROD_MAP[m],base;
   if(cus&&b) base=Object.assign({},b,cus); else base=cus||b;
   if(!base) return null;
@@ -1328,7 +1332,9 @@ function renderDb(M){
     +'<button class="btn sm ghost" id="dbCatMgr">类别管理</button>'
     +'<span class="hint" id="dbCntHint"></span>'
     +'<span style="flex:1"></span><span class="hint">先勾选产品，再用上面的批量按钮 · 改动保存后员工端打开报价软件即自动同步</span></div>';
+  var delCnt=Object.keys(DB.deleted||{}).length;
   if(hiddenCnt) h+='<div class="hint" style="margin-top:6px">已隐藏 '+hiddenCnt+' 个内置产品（批量删除所致，仍在报价软件历史报价中可用） <button class="btn sm ghost" id="dbUnhide">还原全部隐藏</button></div>';
+  if(delCnt) h+='<div class="hint" style="margin-top:6px;color:#b3261e">已彻底删除 '+delCnt+' 个型号（资料库、员工端、所有下拉均不再出现） <button class="btn sm ghost" id="dbUndelete">↩ 恢复全部彻底删除</button></div>';
   h+='<div id="dbTblWrap"></div></div>';
   M.innerHTML=h;
   $("dbSearch").oninput=function(){ _dbSearch=this.value; clearTimeout(renderDb._t); renderDb._t=setTimeout(renderDbTable,250); };
@@ -1340,6 +1346,7 @@ function renderDb(M){
   $("dbTpl").onclick=openTemplate;
   $("dbCatMgr").onclick=openCatMgr;
   var uh=$("dbUnhide"); if(uh) uh.onclick=async function(){ Object.keys(DB.overrides).forEach(function(m){ if(DB.overrides[m]&&DB.overrides[m]._hidden) delete DB.overrides[m]._hidden; }); try{ await saveDb(); showTab("db"); }catch(e){ alert(e.message||e); } };
+  var ud=$("dbUndelete"); if(ud) ud.onclick=async function(){ if(!confirm("恢复全部已彻底删除的型号？恢复后它们会重新出现在资料库与所有下拉里。")) return; DB.deleted={}; try{ await saveDb(); showTab("db"); }catch(e){ alert(e.message||e); } };
   renderDbTable();
 }
 /* v132b：只重绘资料库表格（搜索/分类筛选在此生效，不动工具栏） */
@@ -1350,6 +1357,7 @@ function renderDbTable(){
   var isHid=function(m2){ var ov2=DB.overrides[m2]; return !!(ov2&&ov2._hidden); };
   var models=Object.keys(all).filter(function(m){
     if(isHid(m)) return false;
+    if(DB.deleted&&DB.deleted[m]) return false; /* v192 彻底删除 */
     if(_dbSearch&&m.toLowerCase().indexOf(_dbSearch.toLowerCase())<0) return false;
     if(_dbCat){ var pc=(effProduct(m)||{}).category||""; if(pc!==_dbCat) return false; }
     return true;
@@ -1365,12 +1373,14 @@ function renderDbTable(){
      +'<td>'+(p.price_rmb!=null?esc(p.price_rmb):"")+'</td>'
      +'<td>'+src+'</td>'
      +'<td style="white-space:nowrap"><button class="btn sm ghost" data-e="'+esc(m)+'">编辑</button> <button class="btn sm ghost" data-img="'+esc(m)+'">图片</button> '
-     +'<button class="btn sm danger" data-d="'+esc(m)+'">'+(p._src==="custom"?"删除":"还原")+'</button></td></tr>';
+     +'<button class="btn sm danger" data-d="'+esc(m)+'">🗑 删除</button></td></tr>';
   });
   h+='</tbody></table></div>';
   wrap.innerHTML=h;
   var cnt=document.getElementById("dbCntHint");
-  if(cnt) cnt.textContent='内置 '+PRODUCTS.length+' · 自定义 '+customs.length+' · 有覆盖 '+ovs.length+' · 当前显示 '+models.length;
+  var _delN=Object.keys(DB.deleted||{}).length;
+  var _builtinLive=PRODUCTS.filter(function(p){ return !(DB.deleted&&DB.deleted[p.model]); }).length;
+  if(cnt) cnt.textContent='内置 '+_builtinLive+' · 自定义 '+customs.length+' · 有覆盖 '+ovs.length+' · 当前显示 '+models.length+(_delN?(' · 已彻底删除 '+_delN):'');
   $("dbSelAll").onchange=function(){ var on=this.checked; document.querySelectorAll(".dbChk").forEach(function(c){ c.checked=on; }); };
   // v148：列表内直接改类别
   wrap.querySelectorAll(".catSel").forEach(function(s){
@@ -1387,15 +1397,11 @@ function renderDbTable(){
   wrap.querySelectorAll("[data-e]").forEach(function(b){ b.onclick=function(){ editProduct(b.dataset.e,false); }; });
   wrap.querySelectorAll("[data-img]").forEach(function(b){ b.onclick=function(){ editProductImg(b.dataset.img); }; });
   wrap.querySelectorAll("[data-d]").forEach(function(b){ b.onclick=async function(){
-    var m=b.dataset.d; var isCustom=!!DB.custom[m];
-    if(isCustom){
-      if(!confirm("彻底删除自定义产品 "+m+"？\n（参数、图片将从云端与所有设备移除）")) return;
-      delete DB.custom[m]; delete DB.overrides[m];
-      try{ var pd={}; pd[IMG_PFX+m]=null; await writeStateKeys(pd); }catch(e){}
-    }else{
-      if(!confirm("彻底删除内置产品 "+m+"？\n（从后台与员工端列表移除，可在「还原全部隐藏」恢复）\n\n取消 = 仅还原为内置参数（清空后台改动，保留在列表）")) return;
-      DB.overrides[m]={_hidden:true};
-    }
+    var m=b.dataset.d;
+    if(!confirm("⚠ 彻底删除型号「"+m+"」？\n\n· 从后台资料库、员工端、所有下拉与「从现有资料库调用」列表永久移除\n· 同时清除该型号的参数、价格、规格与图片\n· 已生成的报价单 / 历史记录不受影响\n\n此操作默认不可恢复（误删可用上方「↩ 恢复全部彻底删除」找回）。确定删除？")) return;
+    DB.deleted=DB.deleted||{}; DB.deleted[m]=true;
+    delete DB.custom[m]; delete DB.overrides[m];
+    try{ var pd={}; pd[IMG_PFX+m]=null; await writeStateKeys(pd); }catch(e){}
     try{ await saveDb(); showTab("db"); }catch(e){ alert("保存失败："+(e.message||e)); }
   };});
 }
@@ -1794,10 +1800,12 @@ function batchDeleteSel(){
   if(!ms.length){ alert("请先勾选要删除的产品"); return; }
   var ndel=0,nhid=0;
   ms.forEach(function(m){ if(DB.custom[m]&&!PROD_MAP[m]) ndel++; else nhid++; });
-  if(!confirm("选中 "+ms.length+" 个产品：\n· 自定义产品 "+ndel+" 个将被彻底删除\n· 内置产品 "+nhid+" 个将从列表隐藏（可点上方「还原全部隐藏」恢复）\n\n确定执行？")) return;
+  if(!confirm("选中 "+ms.length+" 个型号，将全部【彻底删除】：\n· 从资料库、员工端、所有下拉永久移除\n· 参数、价格、规格、图片一并清除\n· 误删可用上方「↩ 恢复全部彻底删除」找回\n\n确定执行？")) return;
+  DB.deleted=DB.deleted||{};
   ms.forEach(function(m){
-    if(DB.custom[m]&&!PROD_MAP[m]){ delete DB.custom[m]; delete DB.overrides[m]; try{ var pd={}; pd[IMG_PFX+m]=null; writeStateKeys(pd); }catch(e){} }
-    else { var ov=DB.overrides[m]=DB.overrides[m]||{}; ov._hidden=true; }
+    DB.deleted[m]=true;
+    delete DB.custom[m]; delete DB.overrides[m];
+    try{ var pd={}; pd[IMG_PFX+m]=null; writeStateKeys(pd); }catch(e){}
   });
   (async function(){
     try{ await saveDb(); badge("批量删除完成 ✓",true); showTab("db"); }catch(e){ alert("保存失败："+(e.message||e)); }
@@ -2255,9 +2263,11 @@ function pqsDbInit(p){
 }
 function pqsDbFind(m){ for(var i=0;i<_pqsDb.length;i++){ if(_pqsDb[i].model===m) return _pqsDb[i]; } return null; }
 function pqsDbOptions(){
-  if(!_pqsDb.length) return '<option value="">（独立资料库为空，请先用下方「从现有资料库调用」添加）</option>';
+  if(!_pqsDb.length) return '<option value="">（独立资料库为空，请用下方「调用」或「另存为独立版本」添加）</option>';
   return _pqsDb.map(function(x){
-    return '<option value="'+esc(x.model)+'">'+esc(x.model+(x.label?(' — '+x.label):''))+'</option>';
+    var t='';
+    try{ if(x.savedAt) t=' · '+new Date(x.savedAt).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}); }catch(e){}
+    return '<option value="'+esc(x.model)+'">'+esc(x.model+(x.label?(' — '+x.label):'')+t)+'</option>';
   }).join('');
 }
 function pqsDbRefresh(){
@@ -2274,31 +2284,32 @@ function pqsDbPull(m){
   var x=pqsDbFind(m);
   if(!x){ pqsHint('❌ 独立资料库里找不到版本「'+m+'」',false); return; }
   var s=x.snap||{};
-  /* v186：独立版本里没存海关编码 / 认证证书时保留当前表单值，不再清空 */
-  PQS_PROD_FORM_KEYS.forEach(function(k){
-    if((k==='hsCode'||k==='certificates') && !String(s[k]==null?'':s[k]).trim()) return;
-    pqsSet(k, s[k]!=null?String(s[k]):'');
-  });
-  if(!String(s.hsCode||'').trim()) pqsSet('hsCode',pqsSysHs());
-  try{ pqsSetPic('picture',String(s.picture||''),true); }catch(e){}
-  try{ pqsSetPic('picture2',String(s.picture2||''),true); }catch(e){}
-  try{ pqsRenderPicPrev(); }catch(e){}
-  pqsHint('✓ 已调取「'+m+'」在独立资料库里保留的版本（尺寸 / 净重 / 毛重 / 装箱 / 装柜量 / 双币种价格 / 图片）',true);
+  var next=Object.assign({},(SYS.settings&&SYS.settings.pqs)||{});
+  /* v192：新版快照是整张模板；旧版（只有产品字段）做兼容回填 */
+  if(s.products||s.brand!==undefined||s.extraCost!==undefined){
+    Object.keys(s).forEach(function(k){ if(k!=='pqsDb'&&k!=='_savedAt') next[k]=s[k]; });
+  }else{
+    PQS_PROD_FORM_KEYS.forEach(function(k){ if(s[k]!==undefined) next[k]=s[k]; });
+    if(!String(next.hsCode||'').trim()) next.hsCode=pqsSysHs();
+    next.products=[Object.assign({},s)]; /* 旧版快照也按产品清单回填，避免被当前模板产品覆盖 */
+  }
+  next.pqsDb=_pqsDb;
+  SYS.settings=SYS.settings||{}; SYS.settings.pqs=next;
+  try{ showTab('pqs'); }catch(e){}
+  try{ var pk=$('pq_pick'); if(pk) pk.value=m; }catch(e){}
+  var t='';
+  try{ if(x.savedAt) t=new Date(x.savedAt).toLocaleString('zh-CN',{hour12:false}); }catch(e){}
+  pqsHint('✓ 已调取「'+m+'」最新保存的版本'+(t?('（'+t+'）'):'')+'：整张模板（公司信息 / 产品 / 价格 / 条款 / 图片 / 显示设置）已恢复',true);
 }
 function pqsDbAdd(m){
   m=String(m||'').trim(); if(!m) return;
   var p=null; try{ p=effProduct(m); }catch(e){}
   if(!p||p._hidden){ pqsHint('❌ 现有资料库里没有可调用的型号「'+m+'」',false); return; }
   try{ pqsPullModel(m); }catch(e){}
-  var snap=pqsDbSnap();
-  /* v186：独立资料库版本也固化海关编码（表单为空则带出系统默认） */
-  if(!String(snap.hsCode||'').trim()){ snap.hsCode=pqsSysHs(); pqsSet('hsCode',snap.hsCode); }
-  var ex=pqsDbFind(m), now=new Date().toISOString();
-  if(ex){ ex.snap=snap; ex.label=String(p.category||''); ex.savedAt=now; }
-  else _pqsDb.push({model:m,label:String(p.category||''),snap:snap,savedAt:now});
-  pqsDbRefresh();
-  var sel=$('pq_pick'); if(sel) sel.value=m;
-  pqsHint('✓ 已把「'+m+'」调用并存入本版块独立资料库；点「💾 保存模板到云端」后固化，之后主资料库删改都不影响它',true);
+  var o=null; try{ o=pqsCollectTemplate(); }catch(e){ o=null; }
+  if(!o) o=pqsReadProdForm();
+  var mm=pqsDbUpsert(o,true);
+  pqsHint('✓ 已把「'+mm+'」的资料调用并存入本版块独立资料库（整张模板快照）；点「💾 保存模板到云端」后固化，之后主资料库删改都不影响它',true);
 }
 function pqsDbDel(m){
   m=String(m||'').trim();
@@ -2320,6 +2331,7 @@ function pqsLiveModels(){
   customs.forEach(function(m){ all[m]=1; });
   ovs.forEach(function(m){ all[m]=1; });
   return Object.keys(all).filter(function(m){
+    if(DB.deleted&&DB.deleted[m]) return false; /* v192：彻底删除的型号不再可调用 */
     var ov=DB.overrides[m];
     if(ov&&ov._hidden) return false;
     var p=null; try{ p=effProduct(m); }catch(e){}
@@ -2335,6 +2347,60 @@ function pqsLockSelect(id){
     if(k&&k.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){ try{ e.preventDefault(); }catch(_){} }
   };
 }
+/* ================= v192：独立资料库 = 完整模板快照，与主资料库完全隔离 ================
+   用户要求：模板数据库完全独立；正常保存即可调取最新保存的版本；老版本自动替换。
+   旧实现只在「调用」时存 20 个产品字段，改完表单点保存不会更新快照 →
+   调取出来永远是没有修改过的旧版本。现改为：
+   · 每次「💾 保存模板到云端」自动把整张模板覆盖写回同名版本（不新增旧版本）；
+   · 「调取」恢复整张模板并整页重渲染，看到的必然是最新一次保存；
+   · 「另存为独立版本」不需要主资料库有该型号，独立库自己就能建版本。 */
+function pqsCollectTemplate(){
+  var o={picture:$("pq_picture")?$("pq_picture").value:'', picture2:$("pq_picture2")?$("pq_picture2").value:''};
+  pqsAllFields().forEach(function(f){ var el=$("pq_"+f[0]); o[f[0]]=el?String(el.value||'').trim():''; });
+  var _cfg={}; try{ _cfg=pqsCollectCfg(); }catch(e){}
+  o.hiddenFields=_cfg.hiddenFields||[]; o.customParams=_cfg.customParams||[]; o.noFallback=!!_cfg.noFallback; o.plugShow=(_cfg.plugShow!==false);
+  try{ pqsProdSaveCurrent(); }catch(e){}
+  if(!String(o.hsCode||'').trim()){
+    o.hsCode=pqsSysHs();
+    var _he=$("pq_hsCode"); if(_he) _he.value=o.hsCode;
+  }
+  (Array.isArray(_pqsProducts)?_pqsProducts:[]).forEach(function(pp){
+    if(pp && !String(pp.hsCode||'').trim()) pp.hsCode=o.hsCode;
+  });
+  o.products=_pqsProducts;
+  var _sd=pqsDedupeSpec(o.features||'',false);
+  if(_sd.dup){ o.features=_sd.text; var _fe=$("pq_features"); if(_fe) _fe.value=_sd.text; }
+  return o;
+}
+function pqsDbSnapFull(o){
+  var s=Object.assign({},o||{});
+  delete s.pqsDb; delete s._savedAt;
+  return s;
+}
+function pqsDbVersionModel(o){
+  var m=String((o&&(o.pqsModel||o.modelNumber))||'').trim();
+  if(!m){ var sel=$('pq_pick'); m=sel?String(sel.value||'').trim():''; }
+  return m;
+}
+function pqsDbUpsert(o,quiet){
+  var m=pqsDbVersionModel(o); if(!m) return null;
+  var snap=pqsDbSnapFull(o), now=new Date().toISOString();
+  var label=String((o&&(o.productName||o.productClass))||'').trim();
+  var ex=pqsDbFind(m);
+  if(ex){ ex.snap=snap; ex.label=label; ex.savedAt=now; }   /* 老版本自动替换，不新增 */
+  else _pqsDb.push({model:m,label:label,snap:snap,savedAt:now});
+  try{ pqsDbRefresh(); var sel=$('pq_pick'); if(sel) sel.value=m; }catch(e){}
+  if(!quiet) pqsHint('✓ 已把整张模板存入独立资料库「'+m+'」，同名旧版本已自动替换',true);
+  return m;
+}
+function pqsDbSaveCurrent(){
+  var o=null; try{ o=pqsCollectTemplate(); }catch(e){ o=null; }
+  if(!o) o=pqsReadProdForm();
+  var m=pqsDbUpsert(o,true);
+  if(!m){ pqsHint('❌ 请先在「② 产品信息」填写型号，再另存为独立版本',false); return; }
+  pqsHint('✓ 已把当前表单另存为独立版本「'+m+'」；点「💾 保存模板到云端」后固化到数据库',true);
+}
+/* ================= /v192 ================= */
 /* ================= /v177 ================= */
 
 /* ================= v175：参数可隐藏 / 可删除 / 可自定义增加 ================= */
@@ -2539,12 +2605,12 @@ function renderPqs(M){
   var h='<div class="card"><h3>📄 单品报价单模板（横版 A4 · 后台全量可编辑）</h3>'
     +'<div class="hint" style="margin:6px 0 10px;line-height:1.7">本页维护横版「无具体数量」单品报价单上的<b>所有信息</b>：产品信息、品牌页脚、商务条款、联系人信息，连固定标签文字也能改。保存后员工端自动拉取。<br><b style="color:#1a7a3c">✎ 员工端可在本机临时调整</b>：「联系人信息」与「全部价格（人民币 / 美金 / 自定义 / 额外费用）」员工可在自己电脑上出单时修改，只存本机、立即刷新预览并同步导出 PDF，<b>不会改动本页后台模板、不上传</b>；本页仍是默认值的唯一来源。<br>'
     +'<b style="color:#1a7a3c">📥 调取资料库</b>：选型号点「调取该型号全部资料」，自动带入资料库里的规格、尺寸重量、装箱、装柜量、价格与产品图片，带出后仍可逐项修改；<b style="color:#1a7a3c">🏢 从系统设置导入</b>可一键带出公司信息与默认报价条款。产品字段留空时，前端自动回退取报价清单 / 资料库数据（兼容旧模板）。<br>'
-    +'<b style="color:#1a7a3c">🔢 型号跟随</b>：员工端「添加型号」里加了几个型号，单品报价单就自动出几页（一个型号一页 PDF），切换型号预览立即更新；每页的名称 / 规格 / 尺寸重量 / 装箱 / 装柜 / 图片 / 价格自动取该型号的资料库数据。若本页「⑥ 产品清单」里有绑定同一型号的定制内容，则优先用本页的定制值。<br>本页参数<b>只写入云端模板配置这一项</b>：<b style="color:#1a7a3c">不会改动资料库、报价清单、已生成的报价单存档，也不会改动标准报价单</b>的卖方信息、商务条款、价格与任何产品参数；「调取资料库」只是把值填进本页输入框，保存前不写任何数据。语言仍跟随员工端「报价条款 → 报价单语言」，标签可用下方第 ⑤ 组自定义覆盖。<br><b style="color:#1a7a3c">📦 本版块使用独立资料库</b>：从现有资料库「调用」一次即成为本版块的独立快照并随模板保存到云端；之后资料库里隐藏、删除、改名都不会影响这里。上方调取下拉只列我保留的版本，且只能点选、不能输入搜索。</div>'
+    +'<b style="color:#1a7a3c">🔢 型号跟随</b>：员工端「添加型号」里加了几个型号，单品报价单就自动出几页（一个型号一页 PDF），切换型号预览立即更新；每页的名称 / 规格 / 尺寸重量 / 装箱 / 装柜 / 图片 / 价格自动取该型号的资料库数据。若本页「⑥ 产品清单」里有绑定同一型号的定制内容，则优先用本页的定制值。<br>本页参数<b>只写入云端模板配置这一项</b>：<b style="color:#1a7a3c">不会改动资料库、报价清单、已生成的报价单存档，也不会改动标准报价单</b>的卖方信息、商务条款、价格与任何产品参数；「调取资料库」只是把值填进本页输入框，保存前不写任何数据。语言仍跟随员工端「报价条款 → 报价单语言」，标签可用下方第 ⑤ 组自定义覆盖。<br><b style="color:#1a7a3c">📦 本版块使用独立资料库（v192 完全独立）</b>：从现有资料库「调用」一次，或用「💾 另存为独立版本」直接以当前表单建版本，即成为本版块独立快照并随模板保存到云端；之后资料库里隐藏、彻底删除、改名都不会影响这里。<b style="color:#1F4E79">每次点「💾 保存模板到云端」都会把当前整张模板写回独立资料库，同名旧版本自动替换</b>；点「调取该版本资料」恢复的一定是最新保存的完整模板（公司信息 / 产品 / 价格 / 条款 / 图片 / 显示设置），不再是没修改过的旧版本。下拉括号里显示该版本的保存时间，只能点选、不能输入搜索。</div>'
     +'<div class="bar" style="padding:10px 12px;background:#f2f7fc;border:1px solid #d7e6f5;border-radius:6px;flex-wrap:wrap">'
       +'<b style="font-size:12.5px;color:#1F4E79">📦 我的独立资料库（只列我保留的版本）</b>'
       +'<select id="pq_pick" style="min-width:230px;max-width:320px">'+dbOpts+'</select>'
       +'<button class="btn sm" id="pq_pull">📥 调取该版本资料</button>'
-      +'<button class="btn sm danger" id="pq_dbDel">🗑 删除该版本</button>'
+      +'<button class="btn sm danger" id="pq_dbDel">🗑 删除该版本</button><button class="btn sm ghost" id="pq_dbSaveCur">💾 另存为独立版本</button>'
       +'<span id="pqsPullHint" class="hint" style="flex:1;min-width:180px"></span>'
     +'</div>'
     +'<div class="bar" style="padding:10px 12px;background:#f7fbf7;border:1px solid #d8e9d8;border-radius:6px;flex-wrap:wrap;margin-top:8px">'
@@ -2578,6 +2644,7 @@ function renderPqs(M){
   $("pq_pull").onclick=function(){ var m=$("pq_pick").value; if(!m){ pqsHint('请先在「我的独立资料库」选择一个版本',false); return; } pqsDbPull(m); };
   $("pq_dbAdd").onclick=function(){ var m=$("pq_src").value; if(!m){ pqsHint('请先在「从现有资料库调用」下拉选择一个型号',false); return; } pqsDbAdd(m); };
   $("pq_dbDel").onclick=function(){ var m=$("pq_pick").value; if(!m){ pqsHint('请先选择要删除的版本',false); return; } pqsDbDel(m); };
+  $("pq_dbSaveCur").onclick=function(){ pqsDbSaveCurrent(); };
   pqsLockSelect('pq_pick'); pqsLockSelect('pq_src'); pqsLockSelect('pqProdPick');
   $("pq_pullSys").onclick=pqsPullSys;
   $("pq_clearProd").onclick=pqsClearProd;
@@ -2593,7 +2660,8 @@ function renderPqs(M){
     try{
       var st=await readState(true);
       SYS=st[SYS_KEY]||{features:{},settings:{}};
-      DB=st[DB_KEY]||{overrides:{},custom:{},specLib:[]};
+      DB=st[DB_KEY]||{overrides:{},custom:{},specLib:[],deleted:{}};
+      DB.deleted=DB.deleted||{};
       try{ showTab('pqs'); }catch(e){}
       try{ badge('✅ 已从云端重新加载（'+Object.keys(st).length+' 个云键）',true,7000); }catch(e){}
     }catch(e){
@@ -2637,28 +2705,10 @@ function renderPqs(M){
     };
     setState('正在整理模板数据…','#1F4E79',true);
     try{
-      var o={picture:$("pq_picture")?$("pq_picture").value:'', picture2:$("pq_picture2")?$("pq_picture2").value:''};
-      pqsAllFields().forEach(function(f){ var el=$("pq_"+f[0]); o[f[0]]=el?String(el.value||'').trim():''; });
-      /* v175：参数显示开关 + 自定义参数一并保存 */
-      var _cfg={}; try{ _cfg=pqsCollectCfg(); }catch(e){}
-      o.hiddenFields=_cfg.hiddenFields||[]; o.customParams=_cfg.customParams||[]; o.noFallback=!!_cfg.noFallback; o.plugShow=(_cfg.plugShow!==false);
-      /* v175b：把当前编辑的产品写回清单，其余参数共用，导出时一产品一页 */
-      try{ pqsProdSaveCurrent(); }catch(e){}
-      /* v186：海关编码是全单共用参数——顶层为空时带出系统默认 HS CODE，
-         并广播到所有产品页（产品页自己填了不同编码则保留自己的），
-         避免多产品出单时只有当前编辑那一页显示。 */
-      if(!String(o.hsCode||'').trim()){
-        o.hsCode=pqsSysHs();
-        var _he=$("pq_hsCode"); if(_he) _he.value=o.hsCode;
-      }
-      (Array.isArray(_pqsProducts)?_pqsProducts:[]).forEach(function(pp){
-        if(pp && !String(pp.hsCode||'').trim()) pp.hsCode=o.hsCode;
-      });
-      o.products=_pqsProducts;
+      var o=pqsCollectTemplate();
+      /* v192：保存模板 = 同时把当前整张模板写回独立资料库，同名旧版本自动替换 */
+      try{ pqsDbUpsert(o,true); }catch(e){}
       o.pqsDb=_pqsDb;
-      /* v173：保存前规格再自动去重一次 */
-      var _sd=pqsDedupeSpec(o.features||'',false);
-      if(_sd.dup){ o.features=_sd.text; var _fe=$("pq_features"); if(_fe) _fe.value=_sd.text; }
       /* v191：页面若因读取异常显示空表单，点保存会把云端完整模板整片清空 —— 拦截。
          确实要清空全部字段时，按住 Shift 再点保存即可强制。 */
       try{
@@ -2745,7 +2795,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 191, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 192, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
