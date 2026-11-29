@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=188', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=189', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v188</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v189</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -2284,7 +2284,7 @@ function pqsCfgHtml(p){
     +'<div class="hint" style="margin:0 0 10px;line-height:1.8">取消勾选 = 该参数不再出现在单品报价单上（内容仍保留，随时可恢复）；自定义参数可自由增加、删除，名称与取值都会随「报价单语言」自动翻译。绑定型号、展示型号、产品名称是单据基础信息，始终显示。<br><b style="color:#1a7a3c">留空的版块、留空的参数行一律自动不展示</b>，无需手动关闭。<br><b style="color:#1F4E79">v186：海关编码已与 PI 的 HS CODE 打通，留空自动带出系统默认 HS 编码并同步到所有产品页；若此处取消勾选「海关编码」则整块隐藏。</b></div>'
     +'<label class="hint" style="display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12.5px;color:#8a5a00"><input type="checkbox" id="pqNoFallback"'+((p.noFallback)?' checked':'')+'> 后台留空的字段不自动调取资料库（勾选后：留空 = 单子上不显示；不勾选则沿用资料库数据兜底）</label>'
     +'<label class="hint" style="display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12.5px;color:#1a7a3c"><input type="checkbox" id="pqPlugShow"'+((p.plugShow===false)?'':' checked')+'> 在产品图片下方显示「常用插头」固定实拍图（EU / US / UK / AU 四国插头，已写死内置、所有款式共用；取消勾选即整块隐藏）</label>'
-    +'<div class="hint" style="margin:0 0 10px;line-height:1.8;color:#1F4E79">v188：插头图片已固定为你提供的 4 张实拍照片（欧标 / 美标 / 英标 / 澳标），后台不再提供上传或替换入口；如需更换请直接提供新图。此图不占员工本机存储，导出 PDF 同步带上。</div>'
+    +'<div class="hint" style="margin:0 0 10px;line-height:1.8;color:#1F4E79">v189：插头图片已固定为你提供的 4 张实拍照片（欧标 / 美标 / 英标 / 澳标），后台不再提供上传或替换入口；如需更换请直接提供新图。下方的 EU / US / UK / AU 标签已改为清晰文字并整体放大，报价单正文文字同步加大；此图不占员工本机存储，导出 PDF 同步带上。</div>'
     +'<div class="hint" style="margin:0 0 10px;line-height:1.8;color:#1F4E79">v179：装柜数量统一按「个 / pcs」实时核算（外盒尺寸 × 每箱数量，并受单箱毛重限制）；价格跟随员工端「报价币种」自动在人民币价 / 美金价之间切换。</div>'
     +'<div class="subttl" style="font-size:12px;font-weight:700;color:var(--brand2);margin:8px 0 6px">固定参数显示</div>'
     +'<div class="fgrid" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:4px 12px">';
@@ -2621,7 +2621,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 188, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 189, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
