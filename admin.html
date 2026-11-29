@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=195', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=196', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v195</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v196</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -2293,6 +2293,23 @@ function pqsDbInit(p){
     return {model:String(x.model||''),label:String(x.label||''),savedAt:x.savedAt||'',snap:Object.assign({},x.snap||{})};
   }).filter(function(x){ return !!x.model; }) : [];
 }
+/* v196：调取前强制从云端重读，确保 _pqsDb / SYS 用的是云端最新保存的版本，
+   不再拿浏览器本机可能过期的 SYS 快照。返回 true 表示云端刷新成功。 */
+async function pqsDbCloudRefresh(){
+  try{
+    var st=await readState(true);
+    if(!st||!Object.keys(st).length) return false;
+    var sys=st[SYS_KEY]||{};
+    var cp=(sys.settings||{}).pqs||{};
+    if(Array.isArray(cp.pqsDb)){
+      pqsDbInit(cp);                 /* 用云端版本清单重建 _pqsDb */
+      SYS=sys;                       /* 同步 SYS：后续渲染用的是云端最新模板 */
+      try{ DB=(st[DB_KEY]||DB); DB.deleted=DB.deleted||{}; }catch(e){}
+      return true;
+    }
+  }catch(e){}
+  return false;
+}
 function pqsDbFind(m){ for(var i=0;i<_pqsDb.length;i++){ if(_pqsDb[i].model===m) return _pqsDb[i]; } return null; }
 function pqsDbOptions(){
   if(!_pqsDb.length) return '<option value="">（独立资料库为空，请用下方「调用」或「另存为独立版本」添加）</option>';
@@ -2312,9 +2329,14 @@ function pqsDbSnap(){
   PQS_PROD_FORM_KEYS.forEach(function(k){ var el=$('pq_'+k); if(el) o[k]=String(el.value||'').trim(); });
   return o;
 }
-function pqsDbPull(m){
+async function pqsDbPull(m){
+  /* v196：先强制从云端重读 —— 用户本机 SYS 快照可能是旧的（比如 SG-01C/¥85），
+     不重读就会把旧值调到表单里，表现为「调取不出来 / 无法修改」。 */
+  var fromCloud=false;
+  pqsHint('⏳ 正在从云端读取最新版本「'+m+'」…',true);
+  fromCloud=await pqsDbCloudRefresh();
   var x=pqsDbFind(m);
-  if(!x){ pqsHint('❌ 独立资料库里找不到版本「'+m+'」',false); return; }
+  if(!x){ pqsHint('❌ 独立资料库里找不到版本「'+m+'」（云端已重读，请刷新下拉）',false); return; }
   var s=x.snap||{};
   var next=Object.assign({},(SYS.settings&&SYS.settings.pqs)||{});
   /* v192：新版快照是整张模板；旧版（只有产品字段）做兼容回填 */
@@ -2328,10 +2350,21 @@ function pqsDbPull(m){
   next.pqsDb=_pqsDb;
   SYS.settings=SYS.settings||{}; SYS.settings.pqs=next;
   try{ showTab('pqs'); }catch(e){}
+  /* v196 双保险：重绘后再把快照的产品字段直接写一遍，杜绝 renderPqs 链路里
+     pqsInitProducts 用旧 _pqsProducts 覆盖表单（型号/价格读成旧值）。 */
+  try{
+    var lead=(Array.isArray(next.products)&&next.products[0])?next.products[0]:s;
+    PQS_PROD_FORM_KEYS.forEach(function(k){ if(lead[k]!==undefined) pqsSet(k,lead[k]); });
+    var _pi=$('pq_picture'); if(_pi&&lead.picture!==undefined) _pi.value=lead.picture||'';
+    var _pi2=$('pq_picture2'); if(_pi2&&lead.picture2!==undefined) _pi2.value=lead.picture2||'';
+    try{ pqsRenderPicPrev(); }catch(e){}
+  }catch(e){}
   try{ var pk=$('pq_pick'); if(pk) pk.value=m; }catch(e){}
   var t='';
   try{ if(x.savedAt) t=new Date(x.savedAt).toLocaleString('zh-CN',{hour12:false}); }catch(e){}
-  pqsHint('✓ 已调取「'+m+'」最新保存的版本'+(t?('（'+t+'）'):'')+'：整张模板（公司信息 / 产品 / 价格 / 条款 / 图片 / 显示设置）已恢复',true);
+  var _shownM=String(next.modelNumber||next.pqsModel||m);
+  var _shownP=String(next.priceCny||next.priceUsd||next.price||'');
+  pqsHint('✓ 已调取「'+m+'」'+(fromCloud?'（云端最新）':'（本机缓存，云端暂不可用）')+(!t?'':' · 保存于 '+t)+'：型号 '+_shownM+' · 价格 '+(_shownP||'空')+' · 整张模板已恢复',true);
 }
 function pqsDbAdd(m){
   m=String(m||'').trim(); if(!m) return;
@@ -2831,7 +2864,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 195, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 196, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
