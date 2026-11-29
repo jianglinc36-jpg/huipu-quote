@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v197</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v198</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -5974,7 +5974,24 @@ async function pv90SyncSys(){
       if(sys.settings && sys.settings.pqs){
         try{
           var _pqObj=JSON.parse(JSON.stringify(sys.settings.pqs));
-          delete _pqObj.pqsDb; /* v177：独立资料库只在后台使用，不下发员工端 */
+          delete _pqObj.pqsDb; /* v177：完整独立库只在后台使用 */
+          /* v198：下发精简版独立库到员工端 —— 每型号保存的版本是前端调取的唯一权威来源。
+             去掉图片 base64（图片仍走资料库 / 模板顶层），只保留型号级字段，体积极小。 */
+          try{
+            var _fedb=(sys.settings.pqs&&Array.isArray(sys.settings.pqs.pqsDb))?sys.settings.pqs.pqsDb:[];
+            var _slim=_fedb.map(function(x){
+              var sn=(x&&x.snap)||{}; var o={model:String(x.model||''),savedAt:x.savedAt||'',label:String(x.label||'')};
+              ['pqsModel','modelNumber','productName','features','productClass','unitSizeWeight','colorBox','exportCarton',
+               'netWeight','grossWeight','qtyCarton','containerQty','price','priceCny','priceUsd','hsCode','certificates',
+               'extraCost','priceNote','terms','contactInfo','brand','companyCn','addr','web','factoryName',
+               'salesPerson','mobile','email','date','labels'].forEach(function(k){ if(sn[k]!==undefined) o[k]=sn[k]; });
+              if(Array.isArray(sn.products)) o.products=sn.products.map(function(pp){
+                var q={}; Object.keys(pp||{}).forEach(function(k){ if(k!=='picture'&&k!=='picture2') q[k]=pp[k]; }); return q;
+              });
+              return o;
+            });
+            localStorage.setItem('huipu_pqsdb_frontend_v1',JSON.stringify(_slim));
+          }catch(e){}
           _pq=JSON.stringify(_pqObj);
         }catch(e){ _pq=JSON.stringify(sys.settings.pqs); }
       }
@@ -6063,7 +6080,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=197', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=198', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6261,7 +6278,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 197;
+  var APP_VER = 198;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
@@ -7003,9 +7020,31 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         var _v=cur.ov[k]; if(_v!==undefined && String(_v==null?'':_v).trim()!=='') d[k]=_v;
       });
     }
+    /* v198：后台独立资料库里该型号保存的版本，优先级高于资料库回退值。
+       解决「后台保存了 ¥45/2年质保，前端切到该型号却显示资料库 ¥60/1年质保」。 */
+    window.__hpPqsFromDbVer='';
+    try{
+      if(cur.model){
+        var _fe=[]; try{ _fe=JSON.parse(localStorage.getItem('huipu_pqsdb_frontend_v1')||'[]')||[]; }catch(e){}
+        var _hit=null;
+        for(var _fi=0;_fi<_fe.length;_fi++){ if(String((_fe[_fi]||{}).model||'').trim()===String(cur.model).trim()){ _hit=_fe[_fi]; break; } }
+        if(_hit){
+          var _hp=(Array.isArray(_hit.products)&&_hit.products[0])?_hit.products[0]:null;
+          ['modelNumber','productName','features','productClass','unitSizeWeight','colorBox','exportCarton',
+           'netWeight','grossWeight','qtyCarton','containerQty','price','priceCny','priceUsd','hsCode','certificates',
+           'extraCost','priceNote','terms','contactInfo','brand','companyCn','addr','web','factoryName',
+           'salesPerson','mobile','email','date','labels'].forEach(function(k){
+            var _v=(_hp&&_hp[k]!==undefined)?_hp[k]:_hit[k];
+            if(_v!==undefined && String(_v).trim()!=='') d[k]=_v;
+          });
+          window.__hpPqsFromDbVer=_hit.savedAt||'';
+        }
+      }
+    }catch(e){}
     var prod=prodOf(pqsItemTranslated());
     /* v183：后台模板型号与本次出单型号不同 → 产品级字段整体改用资料库该型号，避免张冠李戴 */
-    if(cur.model && String(d.modelNumber||'').trim() && String(d.modelNumber).trim()!==cur.model){
+    /* v198：已从独立库命中该型号版本时，不再用资料库老数据覆盖 */
+    if(cur.model && !window.__hpPqsFromDbVer && String(d.modelNumber||'').trim() && String(d.modelNumber).trim()!==cur.model){
       /* v186：切换型号只换产品级字段，海关编码 / 认证证书保持后台设置 */
       ['modelNumber','productName','features','productClass','unitSizeWeight','colorBox','exportCarton','netWeight','grossWeight','qtyCarton','containerQty','picture','picture2','price','priceCny','priceUsd'].forEach(function(k){
         d[k]=(prod[k]!==undefined?prod[k]:'');
@@ -7546,6 +7585,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
     h.push('<div style="background:'+(_behind?'#fff6e6':((_src&&_src.ok)?'#eef8f0':'#fff6e6'))+';border:1px solid '+(_behind?'#f0d9a8':((_src&&_src.ok)?'#cfe8d4':'#f0d9a8'))+';border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:12px;line-height:1.7">'
       +'<b>☁ 模板版本</b>：'+(_behind?'<span style="color:#9a5b00;font-weight:800">云端有较新版本，当前仍是旧版</span>':((_src&&_src.ok)?'<span style="color:#1a7a3c">已同步云端最新版</span>':'<span style="color:#9a5b00">正在使用本机缓存（未确认云端）</span>'))
       +'<br>当前使用版本 <b>'+E(_fmt(_curV))+'</b> · 云端最新版本 <b>'+E(_cloudV?_fmt(_cloudV):'未探测到（未登录时不显示）')+'</b> · 上次同步 <b>'+E(_srcAt)+'</b>'
+      +(()=>{ try{ var fv=window.__hpPqsFromDbVer||''; return fv?('<br><span style="color:#1a7a3c">✅ 本型号来自后台独立资料库保存版本 '+E(_fmt(fv))+'</span>'):''; }catch(e){ return ''; } })()
       +'<br>后台模板保存时间 <b>'+E(_tplT)+'</b> · 额外费用 <b>'+_ecN+' 行</b>'
       +(_ovN?' · <span style="color:#9a5b00">本机另有 '+_ovN+' 项调整</span>':' · 无本机调整')
       +'<br><button type="button" id="pqsRefreshBtn" class="btn sm" style="margin-top:6px">↻ 立即从云端刷新模板</button> <span id="pqsSyncState" style="font-size:12px;font-weight:700;color:#666">'+(_behind?'☁ 检测到后台新模板，点此立即更新':'后台刚改过而这里没变，点此刷新；未登录请先在右上角登录同一账号。')+'</span></div>');
