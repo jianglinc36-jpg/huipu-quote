@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=194', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=195', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v194</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v195</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -640,7 +640,7 @@ async function _writeStateCore(patch){
       }catch(e){}
       /* v184：优先直连 PostgREST（自带 AbortController 超时），绕开 supabase-js 会话刷新挂起 */
       try{
-        await hpRestWriteState(merged,15000);
+        await hpRestWriteState(merged,45000);
         _stateCache=merged; lastErr=null; break;
       }catch(e){ /* 直连失败（未登录 / 权限 / 网络）：回退原有 supabase-js 链路 */ }
       var r=await withTimeout(cloud.database.from("quotation_state").update({data:merged,updated_at:new Date().toISOString()}).eq("workspace_id",WS_ID).select("workspace_id"),20000);
@@ -710,15 +710,32 @@ function splitDbImages(){
   });
   return {db:{overrides:ov,custom:DB.custom||{},specLib:DB.specLib||[],deleted:DB.deleted||{}},imgs:imgs};
 }
+/* v195：异步保存底座 —— 云端状态行约 2MB（143 张图片），同步等待会让用户
+   对着「请求超时，请重试」干等几十秒。现在：
+   ① patch 立即合并进内存与本机快照（刷新/断网都不丢，界面马上可继续操作）；
+   ② 2MB 上传放到后台，220ms 合并窗口把连续多次操作并成一次；
+   ③ 成功/失败只用顶部状态条提示并自动重试，不再弹阻塞 alert。 */
+function saveDbAsync(patch,okMsg){
+  var msg=okMsg||'已保存';
+  try{
+    _stateCache=Object.assign({},_stateCache||{},patch||{});
+    var bk=stateBakRead()||{st:{},at:''};
+    bk.st=Object.assign({},bk.st||{},patch||{});
+    bk.at=new Date().toISOString();
+    localStorage.setItem('hp_admin_state_bak_v1',JSON.stringify(bk));
+  }catch(e){}
+  try{ badge('✅ '+msg+'（本机已生效，正在同步云端…）',true,4000); }catch(e){}
+  var p=writeStateKeys(patch||{});
+  p.then(function(){ try{ badge('✅ '+msg+' · 已同步云端',true,4000); }catch(e){}; },
+         function(err){ try{ badge('⚠ '+msg+'（本机已生效，云端同步中，将自动重试）：'+String((err&&err.message)||err).slice(0,46),false,12000); }catch(e){}; });
+  return p;
+}
 async function saveDb(){
   var s=splitDbImages();
-  // v150：不再先 writeStateKeys({}) 确保行存在（update 带 returning 自动兜底 insert），
-  // 一次读 + 一次写完成，速度比原来快 3 倍
   var patch={};
   var dbOut=Object.assign({},s.db||{}); delete dbOut.specCands; // v143：候选池不随资料库保存改写
-  patch[DB_KEY]=dbOut; // v158：图片不再随资料库整键保存（已按型号独立键），避免每次保存重传全部图片
-  await writeStateKeys(patch);
-  badge("资料库已保存并同步到云端 ✓",true);
+  patch[DB_KEY]=dbOut; // v158：图片不再随资料库整键保存（已按型号独立键）
+  return saveDbAsync(patch,'资料库已保存');
 }
 async function saveSys(){
   await writeStateKeys((function(){ var p={}; p[SYS_KEY]=SYS; return p; })());
@@ -1294,7 +1311,7 @@ function openCatMgr(){
       await saveSys();
       badge("类别「"+v+"」已添加 ✓",true);
       openCatMgr();
-    }catch(e){ alert("保存失败："+(e.message||e)); }
+    }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
   document.querySelectorAll("#catMgrRows .specRow").forEach(function(r){
     var c=r.dataset.cat;
@@ -1307,7 +1324,7 @@ function openCatMgr(){
         await saveDb(); await saveSys();
         badge("已重命名（"+n+" 个产品）✓",true);
         showTab("db"); openCatMgr();
-      }catch(e){ alert("保存失败："+(e.message||e)); }
+      }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
     };
     r.querySelector(".cmDel").onclick=async function(){
       if(!confirm("删除类别「"+c+"」？\n该类别下所有产品的类别将被清空（产品本身保留）。")) return;
@@ -1316,7 +1333,7 @@ function openCatMgr(){
         await saveDb(); await saveSys();
         badge("类别已删除（"+n+" 个产品已清空类别）✓",true);
         showTab("db"); openCatMgr();
-      }catch(e){ alert("保存失败："+(e.message||e)); }
+      }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
     };
   });
 }
@@ -1356,8 +1373,8 @@ function renderDb(M){
   $("dbBatchSpec").onclick=batchSetSpec;
   $("dbTpl").onclick=openTemplate;
   $("dbCatMgr").onclick=openCatMgr;
-  var uh=$("dbUnhide"); if(uh) uh.onclick=async function(){ Object.keys(DB.overrides).forEach(function(m){ if(DB.overrides[m]&&DB.overrides[m]._hidden) delete DB.overrides[m]._hidden; }); try{ await saveDb(); showTab("db"); }catch(e){ alert(e.message||e); } };
-  var ud=$("dbUndelete"); if(ud) ud.onclick=async function(){ if(!confirm("恢复全部已彻底删除的型号？恢复后它们会重新出现在资料库与所有下拉里。")) return; DB.deleted={}; try{ await saveDb(); showTab("db"); }catch(e){ alert(e.message||e); } };
+  var uh=$("dbUnhide"); if(uh) uh.onclick=async function(){ Object.keys(DB.overrides).forEach(function(m){ if(DB.overrides[m]&&DB.overrides[m]._hidden) delete DB.overrides[m]._hidden; }); try{ await saveDb(); showTab("db"); }catch(e){ badge("⚠ 操作失败："+(e.message||e),false,10000); } };
+  var ud=$("dbUndelete"); if(ud) ud.onclick=async function(){ if(!confirm("恢复全部已彻底删除的型号？恢复后它们会重新出现在资料库与所有下拉里。")) return; DB.deleted={}; try{ await saveDb(); showTab("db"); }catch(e){ badge("⚠ 操作失败："+(e.message||e),false,10000); } };
   renderDbTable();
 }
 /* v132b：只重绘资料库表格（搜索/分类筛选在此生效，不动工具栏） */
@@ -1402,7 +1419,7 @@ function renderDbTable(){
         await saveDb();
         badge("「"+m+"」类别已更新 ✓",true);
         renderDb(document.getElementById("mainBox")); // 整块重绘：顶部类别筛选同步刷新
-      }catch(e){ alert("保存失败："+(e.message||e)); renderDb(document.getElementById("mainBox")); }
+      }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); renderDb(document.getElementById("mainBox")); }
     };
   });
   wrap.querySelectorAll("[data-e]").forEach(function(b){ b.onclick=function(){ editProduct(b.dataset.e,false); }; });
@@ -1415,7 +1432,7 @@ function renderDbTable(){
     /* v194：图片键 + 资料库合并为一次云端写，不再串行两次 2MB 上传 */
     var patch={}; Object.keys(DB.deleted).forEach(function(x){ patch[IMG_PFX+x]=null; });
     var s=splitDbImages(); var dbOut=Object.assign({},s.db||{}); delete dbOut.specCands; patch[DB_KEY]=dbOut;
-    try{ await writeStateKeys(patch); showTab("db"); }catch(e){ alert("保存失败："+(e.message||e)); }
+    saveDbAsync(patch,'型号「'+m+'」已彻底删除'); showTab("db");
   };});
 }
 var PROD_FIELDS=[["model","型号 *"],["category","类别"],["brand","品牌"],["power","功率"],["voltage","电压"],["frequency","频率"],["windspeed","风速"],["gears","档位"],["material","材质"],["packing","装箱量/包装"],["net_weight","净重"],["gross_weight","毛重"],["inner_box","内盒"],["outer_box","外箱"],["prod_size","产品尺寸"],["moq","起订量"],["price_rmb","底价 RMB"]]; // v151：移除「底价 USD」——美元价由前端按汇率自动折算，以人民币底价为准
@@ -1481,7 +1498,7 @@ function editProduct(m,isNew){
         DB.overrides[mm]=ov;
       }
       await saveDb(); closeModal(); showTab("db");
-    }catch(e){ alert("保存失败："+(e.message||e)); }
+    }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
 }
 /* ---------- 规格参数编辑器（增/删条目） ---------- */
@@ -1737,7 +1754,7 @@ function openTemplate(){
     // v143：模板「所见即所存」，候选值留在本模板内，不写全局候选池、不影响其他模板
     list.push({name:nm.trim(),fields:t2.fields,customFields:t2.customFields,spec:t2.spec});
     _tplIdx=list.length-1;
-    try{ await saveSys(); badge("已保存新模板「"+nm.trim()+"」 ✓（候选值仅属于本模板）",true); openTemplate(); }catch(e){ alert("保存失败："+(e.message||e)); }
+    try{ await saveSys(); badge("已保存新模板「"+nm.trim()+"」 ✓（候选值仅属于本模板）",true); openTemplate(); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
   $("tplRestore").onclick=async function(){
     try{
@@ -1758,7 +1775,7 @@ function openTemplate(){
   };
   $("tplDefault").onclick=async function(){
     SYS.settings.dbTemplateDefault=list[_tplIdx].name;
-    try{ await saveSys(); badge("默认模板已设为「"+list[_tplIdx].name+"」 ✓",true); openTemplate(); }catch(e){ alert("保存失败："+(e.message||e)); }
+    try{ await saveSys(); badge("默认模板已设为「"+list[_tplIdx].name+"」 ✓",true); openTemplate(); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
   $("tplDel").onclick=async function(){
     if(list.length<=1){ alert("至少保留一套模板"); return; }
@@ -1766,7 +1783,7 @@ function openTemplate(){
     var delName=list[_tplIdx].name;
     list.splice(_tplIdx,1); _tplIdx=0;
     if(SYS.settings.dbTemplateDefault===delName) delete SYS.settings.dbTemplateDefault;
-    try{ await saveSys(); badge("模板已删除 ✓",true); openTemplate(); }catch(e){ alert("保存失败："+(e.message||e)); }
+    try{ await saveSys(); badge("模板已删除 ✓",true); openTemplate(); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
   $("tpSave").onclick=async function(){
     var t2=readTplInputs();
@@ -1780,7 +1797,7 @@ function openTemplate(){
     try{
       await saveSys();
       closeModal(); badge("模板「"+list[_tplIdx].name+"」已保存 ✓（候选值仅属于本模板）",true);
-    }catch(e){ alert("保存失败："+(e.message||e)); }
+    }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
   $("tpApply").onclick=async function(){
     var ms=selectedModels();
@@ -1805,7 +1822,7 @@ function openTemplate(){
         batchWriteField(m,"spec_text",out.join("\n"));
       }
     });
-    try{ await saveDb(); closeModal(); badge("模板「"+list[_tplIdx].name+"」已应用到 "+ms.length+" 个产品 ✓（已绑定该模板）",true); showTab("db"); }catch(e){ alert("保存失败："+(e.message||e)); }
+    try{ await saveDb(); closeModal(); badge("模板「"+list[_tplIdx].name+"」已应用到 "+ms.length+" 个产品 ✓（已绑定该模板）",true); showTab("db"); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
 }
 function batchDeleteSel(){
@@ -1823,8 +1840,7 @@ function batchDeleteSel(){
   Object.keys(DB.deleted).forEach(function(m){ patch[IMG_PFX+m]=null; });
   var s=splitDbImages(); var dbOut=Object.assign({},s.db||{}); delete dbOut.specCands; patch[DB_KEY]=dbOut;
   (async function(){
-    try{ await writeStateKeys(patch); badge("批量删除完成 ✓（"+ms.length+" 个型号已彻底删除 · 一次同步）",true); showTab("db"); }
-    catch(e){ alert("保存失败："+(e.message||e)); }
+    saveDbAsync(patch,"批量删除完成（"+ms.length+" 个型号 · 一次同步）"); showTab("db");
   })();
 }
 function batchEditFields(){
@@ -1861,7 +1877,7 @@ function batchEditFields(){
       Object.keys(vals).forEach(function(k){ batchWriteField(m,k,vals[k]); });
       cls.forEach(function(k){ batchWriteField(m,k,"__CLEAR__"); });
     });
-    try{ await saveDb(); closeModal(); badge("已批量修改 "+ms.length+" 个产品 ✓",true); showTab("db"); }catch(e){ alert("保存失败："+(e.message||e)); }
+    try{ await saveDb(); closeModal(); badge("已批量修改 "+ms.length+" 个产品 ✓",true); showTab("db"); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
 }
 function batchSetSpec(){
@@ -1909,7 +1925,7 @@ function batchSetSpec(){
       }
       batchWriteField(m,"spec_text",out.join("\n"));
     });
-    try{ await saveDb(); closeModal(); badge("已批量设定 "+ms.length+" 个产品的规格参数 ✓",true); showTab("db"); }catch(e){ alert("保存失败："+(e.message||e)); }
+    try{ await saveDb(); closeModal(); badge("已批量设定 "+ms.length+" 个产品的规格参数 ✓",true); showTab("db"); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
 }
 function editProductImg(m){
@@ -1919,7 +1935,7 @@ function editProductImg(m){
     +'<div class="bar"><input type="file" id="pimgFile" accept="image/*"><button class="btn ghost" id="pimgClr">清除自定义图</button><button class="btn ghost" id="pimgCancel">关闭</button></div>'
     +'<div class="hint" id="pimgHint">点「选择文件」选图，或直接把图片<b>拖进本弹窗 / Ctrl+V 粘贴</b>。上传后自动压缩到合理尺寸并同步云端。</div>');
   $("pimgCancel").onclick=closeModal;
-  $("pimgClr").onclick=async function(){ if(DB.overrides[m]) delete DB.overrides[m].img; try{ await saveImgForModel(m,null); closeModal(); badge("已清除自定义图 ✓",true); showTab("db"); }catch(e){ alert(e.message||e); } };
+  $("pimgClr").onclick=async function(){ if(DB.overrides[m]) delete DB.overrides[m].img; try{ await saveImgForModel(m,null); closeModal(); badge("已清除自定义图 ✓",true); showTab("db"); }catch(e){ badge("⚠ 操作失败："+(e.message||e),false,10000); } };
 
   function setStatus(t,err){
     var h=$("pimgHint"); if(h){ h.innerHTML=err?'<span style="color:#c0392b;font-weight:700">'+esc(t)+'</span>':esc(t); }
@@ -2022,7 +2038,7 @@ function renderFeatures(M){
   $("feaSave").onclick=async function(){
     var f={}; FEATURES.forEach(function(x){ f[x.k]=$("fea_"+x.k).checked; });
     SYS.features=f;
-    try{ await saveSys(); badge("功能开关已保存 ✓（员工端刷新生效）",true); }catch(e){ alert("保存失败："+(e.message||e)); }
+    try{ await saveSys(); badge("功能开关已保存 ✓（员工端刷新生效）",true); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
 }
 
@@ -2777,7 +2793,7 @@ function renderSettings(M){
     SET_TERMS.forEach(function(f){ var v=g(f[0]); if(v!=="") terms[f[0]]=v; });
     SET_CFG.forEach(function(f){ var v=g(f[0]); if(v!=="") cfg[f[0]]=v; });
     SYS.settings=Object.assign({},SYS.settings||{},{seller:seller,terms:terms,cfg:cfg});
-    try{ await saveSys(); badge("系统设置已保存 ✓（员工端刷新生效）",true); }catch(e){ alert("保存失败："+(e.message||e)); }
+    try{ await saveSys(); badge("系统设置已保存 ✓（员工端刷新生效）",true); }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   };
 }
 
@@ -2815,7 +2831,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 194, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 195, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
