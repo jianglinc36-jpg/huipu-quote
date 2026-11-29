@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v204</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v205</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -2018,6 +2018,8 @@ async function _doPushCloudCore(){
       Object.keys(limg).forEach(m=>{ if(!(m in cimg)&&((cdb2.custom&&cdb2.custom[m])||(cdb2.overrides&&cdb2.overrides[m]))) payload.data["huipu_dbimg_m_"+m]=limg[m]; });
       // v153：huipu_sys_v1（固定参数模板/功能开关/系统设置）只由后台管理，前端只读。
       // 本机 sys 一旦是旧版（缺 dbTemplates），推送会把云端模板整体抹掉 → 一律以云端为准。
+      // v205：锁键前端永不回传，固定参数模板绝不可能由员工端推送改动。
+      try{ delete payload.data["huipu_tpl_lock_v1"]; }catch(e){}
       if(rows&&rows.data&&rows.data["huipu_sys_v1"]) payload.data["huipu_sys_v1"]=rows.data["huipu_sys_v1"];
     }catch(e){ console.warn("specCands/imgs preserve failed", e); }
     if(rows){
@@ -3323,6 +3325,20 @@ function specGroupKey(name){ const k=normSpecKey(name); return k? _synFind(k):""
    ① 下拉候选实时读取模板（不再依赖云端候选池同步是否成功）
    ② 报价条目参数行按模板结构重建（旧的不规范参数一律清零），装箱信息绝不触碰 */
 var TPL_SET=(function(){ try{ var c=loadJSON("huipu_tpl_cache_v1",null); return (c&&Array.isArray(c.dbTemplates))? c : null; }catch(e){ return null; } })();   // 后台 huipu_sys_v1.settings（带本机缓存兜底）
+/* v205 固定参数模板防篡改：云端权威锁 huipu_tpl_lock_v1 与后台同源。
+   员工端只读模板；读到云端 settings 后若模板被改过，用锁副本校准，确保展示的永远是后台模板页保存的版本。 */
+var TPL_LOCK_KEY="huipu_tpl_lock_v1";
+function tplGuardFrontend(settings,lock){
+  if(!settings) return settings; lock=lock||{};
+  if(!Array.isArray(lock.dbTemplates)||!lock.dbTemplates.length) return settings;
+  var cur,auth; try{ cur=JSON.stringify(settings.dbTemplates); auth=JSON.stringify(lock.dbTemplates); }catch(e){ return settings; }
+  if(cur!==auth){
+    settings=Object.assign({},settings);
+    settings.dbTemplates=JSON.parse(JSON.stringify(lock.dbTemplates));
+    if(lock.dbTemplateDefault) settings.dbTemplateDefault=lock.dbTemplateDefault;
+  }
+  return settings;
+}
 function tplList(){ return (TPL_SET&&Array.isArray(TPL_SET.dbTemplates))?TPL_SET.dbTemplates:[]; }
 function tplDefault(){
   const L=tplList(); if(!L.length) return null;
@@ -6152,7 +6168,8 @@ async function pv90SyncSys(){
       st=(r.data&&r.data.data)||{};
     }
     const sys=st["huipu_sys_v1"]||{};
-    TPL_SET=sys.settings||null; // v136：后台模板（下拉候选 + 参数行重建的唯一来源）
+    /* v205：固定参数模板以云端权威锁为准 —— 即使员工端本机或被污染的云端模板不同，也强制校准 */
+    TPL_SET=tplGuardFrontend(sys.settings||null, st[TPL_LOCK_KEY]) || null; // v136：后台模板（下拉候选 + 参数行重建的唯一来源）
     /* v164：PQS 模板只由后台维护，前端只读 */
     /* v171：内容变化时仅重渲 PQS 预览，绝不 reload 页面（避免打断员工端正在编辑的报价单） */
     try{
@@ -6238,6 +6255,8 @@ doPushCloud = async function(){
       // v153：huipu_sys_v1（模板/功能开关/系统设置）只由后台管理，前端只读——一律以云端为准，
       // 防止本机旧 sys（缺 dbTemplates）把后台模板整体抹掉
       if(ex["huipu_sys_v1"]) merged["huipu_sys_v1"]=ex["huipu_sys_v1"];
+      // v205：权威模板锁键前端永不回传，固定参数模板绝不可能由报价端推送改动
+      try{ delete merged["huipu_tpl_lock_v1"]; }catch(e){}
     }catch(e){}
     const payload={ workspace_id:WS_ID, owner_id:WS.uid, data:merged, updated_at:new Date().toISOString() };
     if(st&&st.data){ const { error }=await cloud.database.from("quotation_state").update(payload).eq("workspace_id",WS_ID); if(error) throw error; }
@@ -6267,7 +6286,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=204', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=205', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6465,7 +6484,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 204;
+  var APP_VER = 205;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
