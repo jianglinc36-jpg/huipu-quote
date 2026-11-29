@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v203</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v204</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -1842,6 +1842,14 @@ function applyState(state, withDb){
       }
     }catch(e){}
   });
+  // v204：规格列只保留资料库结构化字段 —— 把历史条目里从 t.spec / spec_text 灌进来的
+  // 长文本行（Color / Power Cord / Motor type / MEAS…）裁掉，只留电压/功率/风速/档位/频率/材质。
+  // 结构化字段的值优先保留条目当前值（含用户手改），缺失才从资料库补；幂等，裁剪后推回云端。
+  try{
+    let _trimCh=false;
+    items.forEach(it=>{ if(it && hpTrimSpecStructured(it)) _trimCh=true; });
+    if(_trimCh){ try{ saveJSON(ITEMS_KEY, items); }catch(e){} try{ debouncedPush(); }catch(e){} }
+  }catch(e){}
   // v131/v134：后台资料库更新 → 前端自动同步（提取为 autoSyncItemsFromDb，mergeCloudDb 也调用）
   try{ if(state[DB_KEY]) autoSyncItemsFromDb(); }catch(e){}
   renderItems(); renderPreview(); refreshDbInfo();
@@ -2853,20 +2861,16 @@ function parseLineKV(line){
   return ["", String(line).trim()];
 }
 function buildSpecRows(p){
+  /* v204：规格列只保留「资料库结构化字段」——电压/功率/风速/档位/材质。
+     旧版把 p.spec_text 的长文本行（Color / Power Cord / Motor type / MEAS…）也塞进规格列，
+     与后台模板的长文本规格重复，用户看到同一型号两行刷成一样的十几行。现彻底剥离，
+     规格列只出结构化字段；长文本不再进规格列（装箱信息仍走 pack 侧）。 */
   const rows=[];
   if(p.voltage) rows.push(["Voltage",p.voltage]);
   if(p.power) rows.push(["Power",p.power]);
   if(p.windspeed) rows.push(["Wind speed",p.windspeed]);
   if(p.gears) rows.push(["Setting",p.gears]);
   if(p.material) rows.push(["Material",p.material]);
-  if(p.spec_text){
-    p.spec_text.split("\n").forEach(l=>{
-      if(!l.trim()) return;
-      const kv = parseLineKV(l);
-      if(isPackKey(kv[0])) return;          // packing goes to pack side
-      rows.push(kv[0]? kv : ["Note", kv[1]]);
-    });
-  }
   return rows;
 }
 // 规格列排序规范：Voltage 一律排在 Power 之前（用户要求的固定顺序）
@@ -3414,15 +3418,32 @@ function templateSpecRows(it){
   };
   const F=t.fields||{};
   TPL_SPEC_ORDER.forEach(k=>{ if(F[k]!=null&&String(F[k]).trim()!=="") add(TPL_FIELD_CN[k]||k, F[k]); });
-  Object.keys(F).forEach(k=>{
-    if(TPL_SPEC_ORDER.indexOf(k)>=0) return;
-    if(!String(F[k]==null?"":F[k]).trim()) return;
-    if(/^price_|^moq$/.test(k)) return;
-    add(TPL_FIELD_CN[k]||k, F[k]);
-  });
-  (t.customFields||[]).forEach(r=>{ if(r&&r[0]) add(r[0], r[1]); });
-  (t.spec||[]).forEach(r=>{ if(r&&r[0]) add(r[0], r[1]); });
+  /* v204：规格列只保留资料库结构化字段（电压/功率/风速/档位/频率/材质）。
+     旧版把 t.spec（后台模板里 15 行长文本：Color / Power Cord / Motor type / MEAS…）
+     和 t.customFields 也灌进规格列，与资料库 struct 字段重复，导致同一型号被刷成十几行、
+     两个型号看起来一模一样。现不再追加长文本行；装箱信息本就走 pack 侧，不受影响。 */
   return rows;
+}
+/* v204：规格列只保留「资料库结构化字段」——电压/功率/风速/档位/频率/材质。
+   把历史条目里从 t.spec / spec_text 灌进来的长文本行裁掉，保留用户手改过的结构化值。
+   幂等：已符合规则返回 false。装箱信息（pack）不在此列，绝不动。 */
+function hpTrimSpecStructured(it){
+  if(!it || !Array.isArray(it.specRows)) return false;
+  const allow=['voltage','power','windspeed','gears','frequency','material'].map(k=>specGroupKey(TPL_FIELD_CN[k]||k));
+  const p=(it.model)? (function(){try{return effProduct(it.model);}catch(e){return null;}})() : null;
+  const cur={};
+  it.specRows.forEach(r=>{ if(!r||!r[0]) return; const g=specGroupKey(r[0]); const v=String(r[1]==null?'':r[1]).trim(); if(v&&!cur[g]) cur[g]=v; });
+  const out=[];
+  ['voltage','power','windspeed','gears','frequency','material'].forEach(k=>{
+    const cn=TPL_FIELD_CN[k]||k, g=specGroupKey(cn);
+    if(allow.indexOf(g)<0) return;
+    let v=cur[g]||'';                                  // 优先当前值（含用户手改）
+    if(!v && p && p[k]!=null) v=String(p[k]).trim();    // 缺失才从资料库补
+    if(v) out.push([cn, cleanVal(v)]);
+  });
+  const nw=specOrderVoltageFirst(out);
+  if(JSON.stringify(nw)===JSON.stringify(it.specRows)) return false;
+  it.specRows=nw; it.spec=rowsToText(nw); return true;
 }
 /* 某型号的「模板+资料库」指纹：不含条目手动值，用于判断是否需要同步 */
 function tplSigForModel(model, tpl){
@@ -6246,7 +6267,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=203', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=204', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6444,7 +6465,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 203;
+  var APP_VER = 204;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
