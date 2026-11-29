@@ -1,5 +1,5 @@
 {
-  "version": 200,
-  "built": "2026-11-29T08:21:23.000Z",
-  "notes": "v200：根治「本机存储空间不足」弹窗。图片本地缓存从 localStorage 迁到 IndexedDB（旧整库字典+per-model 独立键一次性迁移并删除），localStorage 只存轻量参数；云端旧 DB 带图写本机前自动剥离。配额异常改状态条提示，不再弹模态窗。"
+  "version": 201,
+  "built": "2026-11-29T08:30:54.000Z",
+  "notes": "v201：修复独立资料库按型号调取时主图仍是后台模板旧图 —— 精简版 pqsDb 下发时保留 picture/picture2，mergedRaw 命中型号时用该版本图片覆盖模板图。"
 }
