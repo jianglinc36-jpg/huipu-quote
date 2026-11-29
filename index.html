@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v202</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v203</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -3176,8 +3176,12 @@ function scrubSpecValues(it){
   });
   return ch;
 }
-function refreshItemFromDb(it){
+function refreshItemFromDb(it, force){
   if(!it||!it.model) return false;
+  /* v203：自动同步必须尊重手动修改 —— 当前参数行与后台基线不一致，说明用户改过，
+     绝不能被 60 秒轮询 / 修改单品报价后触发的同步抹掉（旧版会重建并把两型号刷成同一套资料库值）。
+     只有显式点「↻ 后台参数」/「⇩ 全部同步后台参数」传 force=true 时才允许覆盖。 */
+  if(!force && it._dbSig && JSON.stringify(it.specRows||[])!==it._dbSig) return false;
   // v136/v143：按该产品绑定的模板重建参数行（不同分类的产品各用自己的模板，互不干扰）
   let rows=null;
   const tp=tplForItem(it);
@@ -3213,6 +3217,10 @@ function autoSyncItemsFromDb(){
     // v136：后台模板有变化（新增/改了候选或字段）→ 一律按模板重建本条参数（清零旧的杂乱参数）
     if(tp && it._tplRev!==rev){
       if(refreshItemFromDb(it)){ try{ saveOverride(it); }catch(e){} auto++; }
+      else { /* v203：手动改过 → 保留用户值，只把基线推进到新模板，避免每轮反复触发 */
+        it._tplRev=rev;
+        try{ it._dbOnlySig=JSON.stringify(tplSigForModel(it.model,tp)); }catch(e){}
+      }
       return;
     }
     if(!it._dbSig) it._dbSig=JSON.stringify(it.specRows||[]); // 旧条目补记基线
@@ -3244,7 +3252,7 @@ function syncAllItemsFromDb(){
   items.forEach(it=>{
     if(!it.model) return;
     if(!effProduct(it.model)){ skip++; return; }
-    if(refreshItemFromDb(it)){ saveOverride(it); n++; }
+    if(refreshItemFromDb(it,true)){ saveOverride(it); n++; }
   });
   renderItems(); persistAll(); renderPreview();
   alert("已按后台模板重建 "+n+" 个型号的规格参数（旧参数已清零，装箱尺寸/装箱规格保持不变）。"+(skip?("（"+skip+" 个型号不在资料库，跳过）"):""));
@@ -3615,7 +3623,7 @@ function renderItems(){
     if(!it) return;
     if(!it.model){ alert("请先填写型号，再刷新后台参数。"); return; }
     if(!confirm("用后台资料库最新参数覆盖「"+it.model+"」的参数表和包装参数？\n（数量、单价、图片不变；手动改过的参数也会被后台值覆盖）")) return;
-    if(refreshItemFromDb(it)){ saveOverride(it); renderItems(); persistAll(); renderPreview(); }
+    if(refreshItemFromDb(it,true)){ saveOverride(it); renderItems(); persistAll(); renderPreview(); }
     else alert("资料库里找不到「"+it.model+"」的参数，无法刷新。");
   });
   box.querySelectorAll("[data-libopen]").forEach(b=> b.onclick=()=>{
@@ -6238,7 +6246,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=202', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=203', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6436,7 +6444,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 202;
+  var APP_VER = 203;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
