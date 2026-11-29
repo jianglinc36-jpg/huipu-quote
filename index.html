@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v206</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v207</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -3167,9 +3167,8 @@ function scrubSpecValues(it){
   let ch=false;
   it.specRows.forEach(r=>{
     if(!r||!r[0]||!r[1]) return;
-    /* v206：候选串净化只针对资料库结构化 6 行；模板附加固定行（认证/保修/电机等）
-       的候选串要原样展示，不能被截成第一个候选。 */
-    if(typeof isStructuredSpecKey==="function" && !isStructuredSpecKey(r[0])) return;
+    /* v207：结构化行与模板附加行统一遵守「默认第一个候选，其余下拉选取」——
+       整串候选（A、B、C）一律收敛为第一项，用户已选中的单项不动。 */
     let cands=null;
     try{ cands=specValCands(r[0], it); }catch(e){ cands=[]; }
     const raw=String(r[1]);
@@ -3454,9 +3453,17 @@ function hpTplExtraRows(it){
   const add=(name,val)=>{
     const k=specGroupKey(name); if(!k||seen.has(k)) return;
     if(TPL_STRUCT_GROUPS.indexOf(k)>=0) return;   // 结构化 6 行由调用方负责
-    const v=cur[k] || cleanVal(val);
+    /* v207：固定参数行同样遵守「默认第一个候选，其余下拉选取」的规矩。
+       历史条目里若存着整串候选（A、B、C），自动收敛为第一个；用户已选中的单项保持不动。 */
+    let pool=[];
+    try{ pool=(typeof tplCandMap==="function" ? (tplCandMap(t)[k]||[]) : []); }catch(e){}
+    if(!pool.length) pool=splitCands(val).map(x=>cleanVal(x));
+    let v=String(cur[k]||'').trim();
+    const segs=v.split(/[、|｜;；]/).map(x=>x.trim()).filter(Boolean);
+    if(segs.length>=2 && segs.every(x=>pool.indexOf(x)>=0)) v=segs[0];
+    if(!v) v=firstCand(val) || cleanVal(val);
     if(!v) return;
-    seen.add(k); out.push([String(name).trim(), v]);
+    seen.add(k); out.push([String(name).trim(), cleanVal(v)]);
   };
   (t.spec||[]).forEach(r=>{ if(r&&r[0]) add(r[0],r[1]); });
   (t.customFields||[]).forEach(r=>{ if(r&&r[0]) add(r[0],r[1]); });
@@ -6326,7 +6333,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=206', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=207', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6524,7 +6531,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 206;
+  var APP_VER = 207;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
