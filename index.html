@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v193</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v194</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -5983,6 +5983,7 @@ async function pv90SyncSys(){
       if(_pq){
         localStorage.setItem('huipu_pqs_v1',_pq);
         try{ localStorage.setItem('huipu_pqs_src_v1',JSON.stringify({at:new Date().toISOString(),ok:true,savedAt:(sys.settings.pqs&&sys.settings.pqs._savedAt)||'',extraCost:(sys.settings.pqs&&sys.settings.pqs.extraCost)||''})); }catch(e){}
+        try{ var _cv=(sys.settings.pqs&&sys.settings.pqs._savedAt)||''; if(_cv) localStorage.setItem('huipu_pqs_cloudver_v1',_cv); }catch(e){}
         window.__hpPqsCloudOK=true;
       }else{
         window.__hpPqsCloudOK=false;
@@ -6062,7 +6063,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=193', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=194', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6260,7 +6261,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 193;
+  var APP_VER = 194;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
@@ -6462,16 +6463,58 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
     }catch(e){}
   }
   window.__hpPqsOvPrune=pqsOvPrune;
+  /* v194：轻量探测云端模板版本 —— PostgREST jsonb 路径投影只返回几十字节，
+     不再每 60 秒拉一次 2MB 整行。员工端因此能明确显示「云端最新版 vs 当前使用版」。
+     未登录（无 JWT）时返回 null，不影响离线出单。 */
+  window.hpPqsCloudVer=async function(){
+    var tok='';
+    try{
+      for(var i=0;i<localStorage.length;i++){
+        var k=localStorage.key(i);
+        if(k&&/^sb-.*-auth-token$/.test(k)){
+          var o=JSON.parse(localStorage.getItem(k)||'{}');
+          tok=(o&&(o.access_token||(o.currentSession&&o.currentSession.access_token)))||'';
+          if(tok) break;
+        }
+      }
+    }catch(e){}
+    if(!tok) return null;
+    try{
+      var u=SUPABASE_URL+'/rest/v1/quotation_state?select=data->huipu_sys_v1->settings->pqs->_savedAt&workspace_id=eq.'+encodeURIComponent(WS_ID);
+      var r=await fetch(u,{headers:{apikey:SUPABASE_ANON,Authorization:'Bearer '+tok},cache:'no-store'});
+      if(!r.ok) return null;
+      var j=JSON.parse(await r.text()||'[]');
+      var v=(j&&j[0]&&j[0]._savedAt)||'';
+      if(v){ try{ localStorage.setItem('huipu_pqs_cloudver_v1',v); }catch(e){} }
+      return v||null;
+    }catch(e){ return null; }
+  };
+  /* v194：PQS 激活时每 15 秒探测一次云端版本，发现后台有新模板立即全量同步并重渲预览 */
+  setInterval(async function(){
+    try{
+      if(typeof window.hpPqsActive!=='function'||!window.hpPqsActive()) return;
+      var v=await window.hpPqsCloudVer(); if(!v) return;
+      var cur=''; try{ cur=(JSON.parse(localStorage.getItem('huipu_pqs_v1')||'{}')||{})._savedAt||''; }catch(e){}
+      if(cur && v!==cur){
+        await pv90SyncSys();
+        try{ if(typeof window.__hpPqsOvPrune==='function') window.__hpPqsOvPrune(); }catch(e){}
+        try{ if(typeof window.hpPqsRender==='function') window.hpPqsRender(); }catch(e){}
+        try{ if(typeof syncBadge==='function') syncBadge('☁ 检测到后台新模板，已自动更新预览'); }catch(e){}
+        try{ if(typeof renderPanel==='function') renderPanel(); }catch(e){}
+      }
+    }catch(e){}
+  },15000);
   /* v190：一键强制从云端刷新模板，并把结果明确显示给用户 */
   window.hpPqsRefresh=async function(){
     var st=document.getElementById('pqsSyncState');
     var say=function(t,c){ if(st){ st.textContent=t; st.style.color=c||'#666'; } };
     say('⏳ 正在从云端拉取最新模板…','#1F4E79');
     try{ if(typeof pv90SyncSys==='function') await pv90SyncSys(); }catch(e){}
+    try{ if(typeof window.hpPqsCloudVer==='function') await window.hpPqsCloudVer(); }catch(e){}
     var src=null; try{ src=JSON.parse(localStorage.getItem('huipu_pqs_src_v1')||'null'); }catch(e){}
     if(src&&src.ok){
       var t=src.savedAt?new Date(src.savedAt).toLocaleString('zh-CN',{hour12:false}):'未记录';
-      say('✅ 已同步云端模板 · 后台保存时间 '+t+' · 预览已刷新','#1a7a3c');
+      say('✅ 已同步云端最新版 · 后台保存时间 '+t+' · 预览已刷新','#1a7a3c');
     }else{
       say('⚠ 没取到云端模板：请先在右上角登录同一账号（登录后会自动同步）。当前继续使用本机缓存模板。','#c5221f');
     }
@@ -7479,14 +7522,20 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
     /* v190：云端模板状态条 —— 一眼看出用的是哪一版、为什么没更新 */
     var _src=null; try{ _src=JSON.parse(localStorage.getItem('huipu_pqs_src_v1')||'null'); }catch(e){}
     var _tpl=cfg()||{};
-    var _tplT=(_tpl._savedAt&&!isNaN(new Date(_tpl._savedAt).getTime()))?new Date(_tpl._savedAt).toLocaleString('zh-CN',{hour12:false}):'无时间戳（旧模板）';
+    var _fmt=function(x){ return (x&&!isNaN(new Date(x).getTime()))?new Date(x).toLocaleString('zh-CN',{hour12:false}):'无时间戳'; };
+    var _tplT=_fmt(_tpl._savedAt);
+    var _cloudV=''; try{ _cloudV=localStorage.getItem('huipu_pqs_cloudver_v1')||''; }catch(e){}
+    var _curV=String(_tpl._savedAt||'');
+    var _behind=!!(_cloudV&&_curV&&_cloudV!==_curV);
+    var _srcAt=(_src&&_src.at)?_fmt(_src.at):'未同步';
     var _ovc=pqsOvGet(); var _ovN=Object.keys(_ovc).filter(function(k){return k!=='__sig';}).length;
     var _ecN=String(_tpl.extraCost||'').split('\n').filter(function(x){return String(x).trim();}).length;
-    h.push('<div style="background:'+((_src&&_src.ok)?'#eef8f0':'#fff6e6')+';border:1px solid '+((_src&&_src.ok)?'#cfe8d4':'#f0d9a8')+';border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:12px;line-height:1.7">'
-      +'<b>☁ 模板状态</b>：'+((_src&&_src.ok)?'<span style="color:#1a7a3c">已同步云端</span>':'<span style="color:#9a5b00">正在使用本机缓存（未确认云端）</span>')
-      +' · 后台保存时间 <b>'+E(_tplT)+'</b> · 额外费用 <b>'+_ecN+' 行</b>'
+    h.push('<div style="background:'+(_behind?'#fff6e6':((_src&&_src.ok)?'#eef8f0':'#fff6e6'))+';border:1px solid '+(_behind?'#f0d9a8':((_src&&_src.ok)?'#cfe8d4':'#f0d9a8'))+';border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:12px;line-height:1.7">'
+      +'<b>☁ 模板版本</b>：'+(_behind?'<span style="color:#9a5b00;font-weight:800">云端有较新版本，当前仍是旧版</span>':((_src&&_src.ok)?'<span style="color:#1a7a3c">已同步云端最新版</span>':'<span style="color:#9a5b00">正在使用本机缓存（未确认云端）</span>'))
+      +'<br>当前使用版本 <b>'+E(_fmt(_curV))+'</b> · 云端最新版本 <b>'+E(_cloudV?_fmt(_cloudV):'未探测到（未登录时不显示）')+'</b> · 上次同步 <b>'+E(_srcAt)+'</b>'
+      +'<br>后台模板保存时间 <b>'+E(_tplT)+'</b> · 额外费用 <b>'+_ecN+' 行</b>'
       +(_ovN?' · <span style="color:#9a5b00">本机另有 '+_ovN+' 项调整</span>':' · 无本机调整')
-      +'<br><button type="button" id="pqsRefreshBtn" class="btn sm" style="margin-top:6px">↻ 立即从云端刷新模板</button> <span id="pqsSyncState" style="font-size:12px;font-weight:700;color:#666">后台刚改过而这里没变，点此刷新；仍未变请先登录右上角账号。</span></div>');
+      +'<br><button type="button" id="pqsRefreshBtn" class="btn sm" style="margin-top:6px">↻ 立即从云端刷新模板</button> <span id="pqsSyncState" style="font-size:12px;font-weight:700;color:#666">'+(_behind?'☁ 检测到后台新模板，点此立即更新':'后台刚改过而这里没变，点此刷新；未登录请先在右上角登录同一账号。')+'</span></div>');
     /* v182：员工端可编辑的本机出单调整卡片 */
     var _ov=pqsOvGet(), _pg=String(pqsOvPage()), _cur=String(pqsCurCfg().currency||'USD').toUpperCase();
     var _tot=pqsPageCount();
@@ -7563,7 +7612,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         try{ if(typeof renderPanel==='function') renderPanel(); }catch(e){}
         self.disabled=false;
       };
-      sel.onchange=function(){ setMode(sel.value); try{ var _f=document.getElementById('pvFit'); if(_f) _f.click(); }catch(e){} try{ if(isPqs()) window.hpPqsRender(); else renderPreview(); }catch(e){ try{ renderPreview(); }catch(_){} } };
+      sel.onchange=function(){ setMode(sel.value); try{ if(sel.value==='pqs'&&typeof window.hpPqsRefresh==='function') window.hpPqsRefresh(); }catch(e){} try{ var _f=document.getElementById('pvFit'); if(_f) _f.click(); }catch(e){} try{ if(isPqs()) window.hpPqsRender(); else renderPreview(); }catch(e){ try{ renderPreview(); }catch(_){} } };
       var cb=document.getElementById('pqsCfgBtn'); if(cb) cb.onclick=function(){ var m=document.getElementById('pqsModal'); if(m){ m.style.display='flex'; renderPanel(); var b=document.getElementById('pqsBody'); if(b) b.scrollTop=0; } };
       var eb=document.getElementById('pqsEditBtn'); if(eb) eb.onclick=function(){ var m=document.getElementById('pqsModal'); if(m){ m.style.display='flex'; renderPanel(); var b=document.getElementById('pqsBody'); if(b) b.scrollTop=0; var c=document.getElementById('pqsEdContact'); if(c) c.focus(); } };
     }
