@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v191</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v192</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -851,7 +851,8 @@ PRODUCTS.forEach(p=>{ PROD_MAP[p.model]=p; });
 /* ---------- local product DB (overrides + custom models) ---------- */
 const DB_KEY="huipu_db_v1";
 const DBIMG_KEY="huipu_dbimg_v1"; // 图片独立通道：资料库主数据（参数/价格/规格）保持轻量可靠同步，图片单独存/单独推
-let DB = loadJSON(DB_KEY,null) || {overrides:{},custom:{},specLib:[]};
+let DB = loadJSON(DB_KEY,null) || {overrides:{},custom:{},specLib:[],deleted:{}};
+DB.deleted=DB.deleted||{};  /* v192：后台「彻底删除」的型号清单，员工端同样不再显示 */
 // 启动时把本机图片通道恢复进 DB 内存（saveDB 保存时会再次剥离，两层互不污染）
 function mergeDbImages(){
   try{
@@ -870,6 +871,7 @@ function splitDbImages(){
   var _filter=!!(_act&&Object.keys(_act).length);
   const imgs={}, ov={};
   Object.keys(DB.overrides||{}).forEach(m=>{
+    if(isDeletedModel(m)) return; /* v192：彻底删除的型号不再落盘 / 不再同步图片 */
     const o=DB.overrides[m]||{};
     const c=Object.assign({},o); delete c.img;
     if(o.img && (!_filter || _act[m])) imgs[m]=o.img;
@@ -881,7 +883,7 @@ function splitDbImages(){
       if(c&&c.img&&_filter&&!_act[m]) delete c.img;
     });
   }catch(e){}
-  return {db:{overrides:ov,custom:DB.custom||{},specLib:DB.specLib||[]}, imgs:imgs};
+  return {db:{overrides:ov,custom:DB.custom||{},specLib:DB.specLib||[],deleted:DB.deleted||{}}, imgs:imgs};
 }
 function saveDB(){
   const s=splitDbImages();
@@ -895,6 +897,7 @@ function saveDB(){
 }
 function saveDB_noPush(){ const s=splitDbImages(); saveJSON(DB_KEY,s.db); saveJSON(DBIMG_KEY,s.imgs); refreshDbInfo(); } // 员工端落盘，不回传
 function effProduct(model){
+  if(DB.deleted&&DB.deleted[model]) return null; /* v192：彻底删除的型号不再出现 */
   // 旧导入的无价条目不得遮蔽内置库价格：base 合并后，价格等关键字段缺失时从内置库回填
   const cus=DB.custom[model], builtin=PROD_MAP[model];
   let base;
@@ -916,7 +919,8 @@ function effProduct(model){
 // 关键：必须返回「资料库合并后」的产品（内置 + custom/overrides 覆盖），
 // 否则型号下拉里显示的底价/成交价永远是内置旧值——更新到数据库后仍显示"无底价"，看起来像没更新。
 function isHiddenModel(m){ const ov=DB.overrides[m]; return !!(ov&&ov._hidden); }
-function allProds(){ return PRODUCTS.map(p=>effProduct(p.model)||p).filter(p=>!isHiddenModel(p.model)).concat(Object.keys(DB.custom).filter(m=>!PROD_MAP[m]&&!isHiddenModel(m)).map(m=>effProduct(m)||DB.custom[m])); }
+function isDeletedModel(m){ return !!(DB.deleted&&DB.deleted[m]); } /* v192 */
+function allProds(){ return PRODUCTS.map(p=>effProduct(p.model)||p).filter(p=>!isHiddenModel(p.model)&&!isDeletedModel(p.model)).concat(Object.keys(DB.custom).filter(m=>!PROD_MAP[m]&&!isHiddenModel(m)&&!isDeletedModel(m)).map(m=>effProduct(m)||DB.custom[m])); }
 function saveOverride(it, field){
   if(!it.model) return;
   const o = DB.overrides[it.model] = DB.overrides[it.model]||{};
@@ -1295,16 +1299,16 @@ function hpIsImg(v){ return typeof v==='string' && v.length>200 && /^data:image\
 function hpKb(v){ return (String(v==null?'':v).length*2)/1024; }
 function hpActiveModels(){
   var s={};
-  try{ PRODUCTS.forEach(function(p){ if(p&&p.model&&!isHiddenModel(p.model)) s[p.model]=1; }); }catch(e){}
-  try{ Object.keys(DB.custom||{}).forEach(function(m){ if(m&&!isHiddenModel(m)) s[m]=1; }); }catch(e){}
-  try{ (items||[]).forEach(function(it){ if(it&&it.model&&!isHiddenModel(it.model)) s[it.model]=1; }); }catch(e){}
+  try{ PRODUCTS.forEach(function(p){ if(p&&p.model&&!isHiddenModel(p.model)&&!isDeletedModel(p.model)) s[p.model]=1; }); }catch(e){}
+  try{ Object.keys(DB.custom||{}).forEach(function(m){ if(m&&!isHiddenModel(m)&&!isDeletedModel(m)) s[m]=1; }); }catch(e){}
+  try{ (items||[]).forEach(function(it){ if(it&&it.model&&!isHiddenModel(it.model)&&!isDeletedModel(it.model)) s[it.model]=1; }); }catch(e){}
   /* PQS 模板 / 独立资料库引用的型号也算在用 */
   try{
     var pq=loadJSON('huipu_pqs_v1',null);
     if(pq&&typeof pq==='object'){
-      if(pq.modelNumber) s[pq.modelNumber]=1;
-      (pq.products||[]).forEach(function(x){ if(x&&x.modelNumber) s[x.modelNumber]=1; if(x&&x.model) s[x.model]=1; });
-      (pq.pqsDb||[]).forEach(function(x){ if(x&&x.model) s[x.model]=1; });
+      if(pq.modelNumber&&!isDeletedModel(pq.modelNumber)) s[pq.modelNumber]=1;
+      (pq.products||[]).forEach(function(x){ if(x&&x.modelNumber&&!isDeletedModel(x.modelNumber)) s[x.modelNumber]=1; if(x&&x.model&&!isDeletedModel(x.model)) s[x.model]=1; });
+      (pq.pqsDb||[]).forEach(function(x){ if(x&&x.model&&!isDeletedModel(x.model)) s[x.model]=1; });
     }
   }catch(e){}
   return s;
@@ -1825,7 +1829,8 @@ function hpMergeDbForPush(cdb,ldb){
     Object.assign(mOver,(ldb&&ldb.overrides)||{});
     if(ldb&&ldb.specLib&&ldb.specLib.length) mSpecLib=ldb.specLib;
   }
-  return { custom:mCustom, overrides:mOver, specLib:mSpecLib, specCands:(cdb&&cdb.specCands)||[] };
+  /* v192：保留云端的彻底删除清单（前端不管理它，绝不能在推送时抹掉） */
+  return { custom:mCustom, overrides:mOver, specLib:mSpecLib, specCands:(cdb&&cdb.specCands)||[], deleted:Object.assign({},(cdb&&cdb.deleted)||{},(ldb&&ldb.deleted)||{}) };
 }
 function debouncedPush(){ if(_pushTimer) clearTimeout(_pushTimer); _pushTimer=setTimeout(doPushCloud, 800); }
 /* v138：doPushCloud 由 setTimeout 调用，内部 await 都在 try 之外（getSession / gatherState），
@@ -6057,7 +6062,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=191', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=192', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6255,7 +6260,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 191;
+  var APP_VER = 192;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
