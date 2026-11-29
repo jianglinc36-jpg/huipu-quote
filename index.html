@@ -6260,7 +6260,7 @@ async function pv90SyncSys(){
       // v136：模板拿到后，等清单加载完成再按模板重建一次（最多等 12 秒，避免时序问题）
       let _n=0; const _tk=setInterval(function(){
         try{
-          if(tplDefault() && items && items.length){ clearInterval(_tk); autoSyncItemsFromDb(); return; }
+          if(tplDefault() && items && items.length){ clearInterval(_tk); try{ hpEnsureTplSpecRows(); }catch(e){} autoSyncItemsFromDb(); return; }
         }catch(e){}
         if(++_n>24) clearInterval(_tk);
       },500);
