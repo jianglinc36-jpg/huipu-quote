@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v194</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v195</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -6063,7 +6063,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=194', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=195', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6261,7 +6261,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 194;
+  var APP_VER = 195;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
@@ -6699,6 +6699,10 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   }
   /* 把译文套到渲染数据上：逐行查表，保留换行；型号/编码/图片原样 */
   function pqsApplyTrans(d){
+    /* v195：中文模式绝不翻译。后台填的就是中文原文，旧版按行业词典逐词替换，
+       把「壁挂式吹风机」拆成「壁挂式Blow Dry机」中英混杂（用户截图问题）。 */
+    var _lang=''; try{ _lang=(typeof getLang==='function'?getLang().name:'')||'English'; }catch(e){}
+    if(/中文|chinese|^zh/i.test(String(_lang))) return d;
     var mp=null; try{ mp=window.__hpPqsT||null; }catch(e){}
     if(!mp) return d;
     /* v175：自定义参数译文只写副本，绝不改云端模板里的数组 */
@@ -6730,6 +6734,15 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
     if(_pqsTransBusy) return;
     var lang='English'; try{ lang=(typeof getLang==='function'?getLang().name:'')||'English'; }catch(e){}
     var tl='en'; try{ tl=(typeof LANG_CODE!=='undefined'&&LANG_CODE[lang])||'en'; }catch(e){}
+    /* v195：中文模式直接跳过翻译池（清空译文 + 只渲染一次），杜绝错误词典映射 */
+    if(/中文|chinese|^zh/i.test(String(lang)+' '+String(tl))){
+      var _zs=lang+'|zh|'; try{ _zs+=JSON.stringify(cfg()||{}); }catch(e){}
+      if(_zs===_pqsTransSig) return;
+      _pqsTransSig=_zs;
+      try{ window.__hpPqsT={}; }catch(e){}
+      try{ if(typeof window.hpPqsRender==='function') await window.hpPqsRender(); }catch(e){}
+      return;
+    }
     var raw=null, texts=[];
     try{ raw=mergedRaw(); texts=pqsCollectTexts(raw); }catch(e){}
     /* 签名只随「语言 + 后台模板内容」变化，不受译文副本影响，避免循环重译 */
