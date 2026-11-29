@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=187', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=188', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v187</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v188</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -2142,15 +2142,6 @@ function pqsSetPic(k,url,quiet){
   pqsRenderPicPrev();
   if(!quiet) pqsHint(url? '✓ 图片已就绪，点「保存 PQS 模板到云端」后前端生效' : '已清除图片（点保存后生效）',!!url);
 }
-/* v187：自定义插头图（复用主图压缩链路：长边 600px / ≤160KB JPEG） */
-function pqsSetPlugImg(u){
-  u=u||'';
-  var hid=$("pq_plugImg"); if(hid) hid.value=u;
-  var st=$("pq_plug_state"); if(st) st.textContent=u?'已设置自定义插头图（点保存后生效）':'当前使用内置真实插头照片';
-  var pr=$("pq_plug_prev");
-  if(pr) pr.innerHTML=u?('<img src="'+esc(u)+'" style="max-width:280px;max-height:82px;object-fit:contain;border:1px solid #e2e9ee;border-radius:4px;background:#fff">'):'<span class="hint">内置四国插头实物照片（EU / US / UK / AU），离线可用、导出 PDF 同步带上</span>';
-  pqsHint(u?'✓ 自定义插头图已就绪，点「💾 保存模板到云端」后前端生效':'已恢复内置真实插头照片（点保存后生效）',true);
-}
 function pqsReadImage(file,cb){
   if(!file) return;
   var rd=new FileReader();
@@ -2292,11 +2283,8 @@ function pqsCfgHtml(p){
   var h='<div class="subttl" style="font-size:12.5px;font-weight:700;color:var(--brand2);margin:14px 0 6px">⑦ 参数增减与显示设置（可自定义）</div>'
     +'<div class="hint" style="margin:0 0 10px;line-height:1.8">取消勾选 = 该参数不再出现在单品报价单上（内容仍保留，随时可恢复）；自定义参数可自由增加、删除，名称与取值都会随「报价单语言」自动翻译。绑定型号、展示型号、产品名称是单据基础信息，始终显示。<br><b style="color:#1a7a3c">留空的版块、留空的参数行一律自动不展示</b>，无需手动关闭。<br><b style="color:#1F4E79">v186：海关编码已与 PI 的 HS CODE 打通，留空自动带出系统默认 HS 编码并同步到所有产品页；若此处取消勾选「海关编码」则整块隐藏。</b></div>'
     +'<label class="hint" style="display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12.5px;color:#8a5a00"><input type="checkbox" id="pqNoFallback"'+((p.noFallback)?' checked':'')+'> 后台留空的字段不自动调取资料库（勾选后：留空 = 单子上不显示；不勾选则沿用资料库数据兜底）</label>'
-    +'<label class="hint" style="display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12.5px;color:#1a7a3c"><input type="checkbox" id="pqPlugShow"'+((p.plugShow===false)?'':' checked')+'> 在产品图片下方显示「常用插头」实物照片（内置真实照片，也可在下方上传自己的实拍图；取消勾选即整块隐藏）</label>'
-    +'<input type="hidden" id="pq_plugImg" value="'+esc(p.plugImg||'')+'">'
-    +'<div class="hint" style="margin:0 0 8px;line-height:1.8;color:#1F4E79">v187：内置图已换成 <b>四国插头实物照片</b>（EU / US / UK / AU）。如你有自己的实拍图，可在这里上传覆盖；留空即用内置真实照片。上传后点「💾 保存模板到云端」生效，前端只读、不占员工本机存储配额。</div>'
-    +'<div class="bar" style="margin:0 0 6px;flex-wrap:wrap"><label style="width:92px;flex:none">插头图片</label><input type="file" id="pq_plug_file" accept="image/*" style="flex:0 1 240px"><button class="btn sm ghost" id="pq_plug_clr">↩ 恢复内置真实图</button><span id="pq_plug_state" class="hint">'+(p.plugImg?'已设置自定义插头图':'当前使用内置真实插头照片')+'</span></div>'
-    +'<div id="pq_plug_prev" style="margin:0 0 10px;min-height:20px">'+(p.plugImg?('<img src="'+esc(p.plugImg)+'" style="max-width:280px;max-height:82px;object-fit:contain;border:1px solid #e2e9ee;border-radius:4px;background:#fff">'):'<span class="hint">内置四国插头实物照片（EU / US / UK / AU），离线可用、导出 PDF 同步带上</span>')+'</div>'
+    +'<label class="hint" style="display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12.5px;color:#1a7a3c"><input type="checkbox" id="pqPlugShow"'+((p.plugShow===false)?'':' checked')+'> 在产品图片下方显示「常用插头」固定实拍图（EU / US / UK / AU 四国插头，已写死内置、所有款式共用；取消勾选即整块隐藏）</label>'
+    +'<div class="hint" style="margin:0 0 10px;line-height:1.8;color:#1F4E79">v188：插头图片已固定为你提供的 4 张实拍照片（欧标 / 美标 / 英标 / 澳标），后台不再提供上传或替换入口；如需更换请直接提供新图。此图不占员工本机存储，导出 PDF 同步带上。</div>'
     +'<div class="hint" style="margin:0 0 10px;line-height:1.8;color:#1F4E79">v179：装柜数量统一按「个 / pcs」实时核算（外盒尺寸 × 每箱数量，并受单箱毛重限制）；价格跟随员工端「报价币种」自动在人民币价 / 美金价之间切换。</div>'
     +'<div class="subttl" style="font-size:12px;font-weight:700;color:var(--brand2);margin:8px 0 6px">固定参数显示</div>'
     +'<div class="fgrid" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:4px 12px">';
@@ -2519,8 +2507,6 @@ function renderPqs(M){
   $("pq_pic1_clr").onclick=function(){ pqsSetPic('picture',''); };
   $("pq_pic2").onchange=function(){ var f=this.files&&this.files[0]; if(!f) return; var self=this; pqsReadImage(f,function(u){ pqsSetPic('picture2',u); }); self.value=''; };
   $("pq_pic2_clr").onclick=function(){ pqsSetPic('picture2',''); };
-  $("pq_plug_file").onchange=function(){ var f=this.files&&this.files[0]; if(!f) return; var self=this; pqsReadImage(f,function(u){ pqsSetPlugImg(u); }); self.value=''; };
-  $("pq_plug_clr").onclick=function(){ pqsSetPlugImg(''); };
   $("pqSave").onclick=async function(){
     var btn=this, st=$("pqSaveState");
     if(btn.disabled) return;
@@ -2539,7 +2525,7 @@ function renderPqs(M){
     };
     setState('正在整理模板数据…','#1F4E79',true);
     try{
-      var o={picture:$("pq_picture")?$("pq_picture").value:'', picture2:$("pq_picture2")?$("pq_picture2").value:'', plugImg:$("pq_plugImg")?String($("pq_plugImg").value||'').trim():''};
+      var o={picture:$("pq_picture")?$("pq_picture").value:'', picture2:$("pq_picture2")?$("pq_picture2").value:''};
       pqsAllFields().forEach(function(f){ var el=$("pq_"+f[0]); o[f[0]]=el?String(el.value||'').trim():''; });
       /* v175：参数显示开关 + 自定义参数一并保存 */
       var _cfg={}; try{ _cfg=pqsCollectCfg(); }catch(e){}
@@ -2635,7 +2621,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 187, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 188, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
