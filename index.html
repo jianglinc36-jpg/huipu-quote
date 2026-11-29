@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v200</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v201</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -6084,7 +6084,8 @@ async function pv90SyncSys(){
           var _pqObj=JSON.parse(JSON.stringify(sys.settings.pqs));
           delete _pqObj.pqsDb; /* v177：完整独立库只在后台使用 */
           /* v198：下发精简版独立库到员工端 —— 每型号保存的版本是前端调取的唯一权威来源。
-             去掉图片 base64（图片仍走资料库 / 模板顶层），只保留型号级字段，体积极小。 */
+             v201：必须带上 picture/picture2 —— 否则型号换了、价格规格换了，主图却仍是后台模板第一个型号的旧图。
+             这几个 base64 图单张仅约 10~15KB，三个型号合计不到 50KB，远小于一次 localStorage 写入余量。 */
           try{
             var _fedb=(sys.settings.pqs&&Array.isArray(sys.settings.pqs.pqsDb))?sys.settings.pqs.pqsDb:[];
             var _slim=_fedb.map(function(x){
@@ -6092,9 +6093,9 @@ async function pv90SyncSys(){
               ['pqsModel','modelNumber','productName','features','productClass','unitSizeWeight','colorBox','exportCarton',
                'netWeight','grossWeight','qtyCarton','containerQty','price','priceCny','priceUsd','hsCode','certificates',
                'extraCost','priceNote','terms','contactInfo','brand','companyCn','addr','web','factoryName',
-               'salesPerson','mobile','email','date','labels'].forEach(function(k){ if(sn[k]!==undefined) o[k]=sn[k]; });
+               'salesPerson','mobile','email','date','labels','picture','picture2'].forEach(function(k){ if(sn[k]!==undefined) o[k]=sn[k]; });
               if(Array.isArray(sn.products)) o.products=sn.products.map(function(pp){
-                var q={}; Object.keys(pp||{}).forEach(function(k){ if(k!=='picture'&&k!=='picture2') q[k]=pp[k]; }); return q;
+                var q={}; Object.keys(pp||{}).forEach(function(k){ q[k]=pp[k]; }); return q; /* v201：不再剔除图片 */
               });
               return o;
             });
@@ -6188,7 +6189,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=200', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=201', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6386,7 +6387,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 200;
+  var APP_VER = 201;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
@@ -7146,7 +7147,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
           ['modelNumber','productName','features','productClass','unitSizeWeight','colorBox','exportCarton',
            'netWeight','grossWeight','qtyCarton','containerQty','price','priceCny','priceUsd','hsCode','certificates',
            'extraCost','priceNote','terms','contactInfo','brand','companyCn','addr','web','factoryName',
-           'salesPerson','mobile','email','date','labels'].forEach(function(k){
+           'salesPerson','mobile','email','date','labels','picture','picture2'].forEach(function(k){ /* v201：图片也随独立库版本走 */
             var _v=(_hp&&_hp[k]!==undefined)?_hp[k]:_hit[k];
             if(_v!==undefined && String(_v).trim()!=='') d[k]=_v;
           });
