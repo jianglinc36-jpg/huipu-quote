@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v199</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v200</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -850,7 +850,72 @@ PRODUCTS.forEach(p=>{ PROD_MAP[p.model]=p; });
 
 /* ---------- local product DB (overrides + custom models) ---------- */
 const DB_KEY="huipu_db_v1";
-const DBIMG_KEY="huipu_dbimg_v1"; // 图片独立通道：资料库主数据（参数/价格/规格）保持轻量可靠同步，图片单独存/单独推
+const DBIMG_KEY="huipu_dbimg_v1"; // 兼容旧键；v200 起图片本地缓存一律走 IndexedDB，不再写 localStorage
+/* ================= v200：图片缓存迁至 IndexedDB（根治 localStorage 5MB 爆仓） =================
+   根因：云端同一批 143 张产品图在 huipu_db_v1 / huipu_dbimg_v1 / huipu_dbimg_m_* 里各存一份，
+   前端旧逻辑把其中两份写进 localStorage（约 7.8 MB）→ 超过浏览器 5 MB 配额，保存必失败弹窗。
+   「清理无用图片」只删已删/隐藏型号，这 143 张都在用，所以清不掉。
+   方案：图片只保留一份，存 IndexedDB（配额通常数百 MB）；localStorage 只存轻量参数。 */
+var HP_IDB_NAME='huipu_local_images', HP_IDB_STORE='images';
+var HP_IMG_CACHE={}, _hpIdbP=null, _hpIdb=null;
+function hpIdbOpen(){
+  if(_hpIdbP) return _hpIdbP;
+  _hpIdbP=new Promise(function(res){
+    try{
+      var q=indexedDB.open(HP_IDB_NAME,1);
+      q.onupgradeneeded=function(){ var d=q.result; if(!d.objectStoreNames.contains(HP_IDB_STORE)) d.createObjectStore(HP_IDB_STORE); };
+      q.onsuccess=function(){ _hpIdb=q.result; res(_hpIdb); };
+      q.onerror=function(){ res(null); };
+      q.onblocked=function(){ res(null); };
+    }catch(e){ res(null); }
+  });
+  return _hpIdbP;
+}
+function hpIdbAll(){
+  return hpIdbOpen().then(function(d){ return new Promise(function(res){
+    var out={}; if(!d){ res(out); return; }
+    try{
+      var q=d.transaction(HP_IDB_STORE,'readonly').objectStore(HP_IDB_STORE).openCursor();
+      q.onsuccess=function(){ var c=q.result; if(c){ if(c.value) out[c.key]=c.value; c.continue(); } else res(out); };
+      q.onerror=function(){ res(out); };
+    }catch(e){ res(out); }
+  }); });
+}
+function hpIdbPutMap(map){
+  var ks=Object.keys(map||{}).filter(function(k){ return !!map[k]; });
+  if(!ks.length) return Promise.resolve(0);
+  ks.forEach(function(k){ HP_IMG_CACHE[k]=map[k]; });
+  return hpIdbOpen().then(function(d){ return new Promise(function(res){
+    if(!d){ res(0); return; }
+    try{
+      var tx=d.transaction(HP_IDB_STORE,'readwrite'), s=tx.objectStore(HP_IDB_STORE);
+      ks.forEach(function(k){ s.put(map[k],k); });
+      tx.oncomplete=function(){ res(ks.length); }; tx.onerror=function(){ res(0); }; tx.onabort=function(){ res(0); };
+    }catch(e){ res(0); }
+  }); });
+}
+function hpIdbDel(arr){
+  var ks=(arr||[]).filter(Boolean); if(!ks.length) return Promise.resolve(0);
+  ks.forEach(function(k){ delete HP_IMG_CACHE[k]; });
+  return hpIdbOpen().then(function(d){ return new Promise(function(res){
+    if(!d){ res(0); return; }
+    try{
+      var tx=d.transaction(HP_IDB_STORE,'readwrite'), s=tx.objectStore(HP_IDB_STORE);
+      ks.forEach(function(k){ s.delete(k); });
+      tx.oncomplete=function(){ res(ks.length); }; tx.onerror=function(){ res(0); }; tx.onabort=function(){ res(0); };
+    }catch(e){ res(0); }
+  }); });
+}
+function hpIdbClear(){ try{ delete _hpIdbP; _hpIdbP=null; }catch(e){} HP_IMG_CACHE={}; return hpIdbOpen().then(function(d){ return new Promise(function(res){
+  if(!d){ res(0); return; }
+  try{ var tx=d.transaction(HP_IDB_STORE,'readwrite'); tx.objectStore(HP_IDB_STORE).clear(); tx.oncomplete=function(){ res(1); }; tx.onerror=function(){ res(0); }; }catch(e){ res(0); }
+}); }); }
+/* 云端 huipu_db_v1 可能仍带 overrides[].img（后台旧格式）：写本机前先剥掉，避免再次撑爆 localStorage */
+function hpStripDbImgs(db){
+  var out=Object.assign({},db||{}), ov={};
+  Object.keys((db&&db.overrides)||{}).forEach(function(m){ var o=Object.assign({},db.overrides[m]||{}); delete o.img; ov[m]=o; });
+  out.overrides=ov; return out;
+}
 let DB = loadJSON(DB_KEY,null) || {overrides:{},custom:{},specLib:[],deleted:{}};
 DB.deleted=DB.deleted||{};  /* v192：后台「彻底删除」的型号清单，员工端同样不再显示 */
 // 启动时把本机图片通道恢复进 DB 内存（saveDB 保存时会再次剥离，两层互不污染）
@@ -864,6 +929,35 @@ function mergeDbImages(){
   }catch(e){}
 }
 mergeDbImages();
+/* v200：一次性迁移旧 localStorage 图片（整库字典 + per-model 独立键）→ IndexedDB，并删除旧键。
+   老版本把同一批图在 localStorage 里写了两遍，这是 5MB 爆仓的直接来源。 */
+try{
+  var _legacyImg=loadJSON(DBIMG_KEY,null)||{}, _legacyPerModel=[], _mig=Object.assign({},_legacyImg);
+  for(var _li=0;_li<localStorage.length;_li++){
+    var _lk=localStorage.key(_li)||'';
+    if(_lk.indexOf('huipu_dbimg_m_')===0){
+      var _lv=localStorage.getItem(_lk)||'';
+      if(_lv){ _mig[_lk.slice(14)]=_lv; _legacyPerModel.push(_lk); }
+    }
+  }
+  if(Object.keys(_mig).length){
+    hpIdbPutMap(_mig).then(function(){
+      try{ localStorage.removeItem(DBIMG_KEY); }catch(e){}
+      _legacyPerModel.forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} });
+      try{ refreshDbInfo(); }catch(e){}
+    });
+  }
+}catch(e){}
+/* IndexedDB 就绪后把本机图片补进内存（不写 localStorage），保证断网/未拉云时也能显示自定义图 */
+hpIdbAll().then(function(map){
+  var n=0;
+  Object.keys(map||{}).forEach(function(m){
+    if(!DB.overrides[m]) DB.overrides[m]={};
+    if(!DB.overrides[m].img && typeof map[m]==='string' && map[m].indexOf('data:image/')===0){ DB.overrides[m].img=map[m]; n++; }
+  });
+  HP_IMG_CACHE=map||{};
+  if(n){ try{ refreshDbInfo(); renderItems(); renderPreview(); }catch(e){} }
+});
 // 保存前把图片 dataURL 从主数据剥离（主数据小而快；图片单独一份数据）
 function splitDbImages(){
   /* v185：孤儿型号（已删除 / 隐藏）的图片一律不再落盘，避免云端拉回后反复复活、撑满本机存储 */
@@ -887,15 +981,15 @@ function splitDbImages(){
 }
 function saveDB(){
   const s=splitDbImages();
-  const ok=saveJSON(DB_KEY,s.db);
-  const okImg=saveJSON(DBIMG_KEY,s.imgs);
+  const ok=saveJSON(DB_KEY,s.db);              // v200：只写轻量参数，图片不再进 localStorage
+  try{ hpIdbPutMap(s.imgs); }catch(e){}         // v200：图片一份存 IndexedDB
+  try{ localStorage.removeItem(DBIMG_KEY); }catch(e){}
   refreshDbInfo();
-  if(!ok){ try{ syncBadge("⚠ 资料库保存失败（本机存储已满），请点「🧹 清理无用图片」"); }catch(e){} return false; }
-  if(!okImg){ try{ syncBadge("⚠ 图片保存失败（本机存储已满），参数已保存；请点「🧹 清理无用图片」"); }catch(e){} }
+  if(!ok){ try{ syncBadge("⚠ 本机参数存储已满，本次未落盘；请点「🧹 清理无用图片」"); }catch(e){} return false; }
   if(WS.isOwner && cloudReady() && WS.loaded && !WS.locked) debouncedPush(); // 管理员资料库改动自动上传云端，员工端打开即同步
   return true;
 }
-function saveDB_noPush(){ const s=splitDbImages(); saveJSON(DB_KEY,s.db); saveJSON(DBIMG_KEY,s.imgs); refreshDbInfo(); } // 员工端落盘，不回传
+function saveDB_noPush(){ const s=splitDbImages(); saveJSON(DB_KEY,s.db); try{ hpIdbPutMap(s.imgs); }catch(e){} try{ localStorage.removeItem(DBIMG_KEY); }catch(e){} refreshDbInfo(); } // 员工端落盘，不回传
 function effProduct(model){
   if(DB.deleted&&DB.deleted[model]) return null; /* v192：彻底删除的型号不再出现 */
   // 旧导入的无价条目不得遮蔽内置库价格：base 合并后，价格等关键字段缺失时从内置库回填
@@ -934,11 +1028,12 @@ function refreshDbInfo(){
   const nS=(DB.specLib||[]).length;
   let _sz=0; try{ _sz=((localStorage.getItem(DB_KEY)||"").length*2)/1024; }catch(e){}
   let _isz=0,_tot=0;
-  try{ _isz=((localStorage.getItem(DBIMG_KEY)||"").length*2)/1024; }catch(e){}
+  /* v200：图片在 IndexedDB，不再计入 localStorage 5MB 配额 */
+  try{ Object.keys(HP_IMG_CACHE||{}).forEach(function(k){ _isz+=(String(HP_IMG_CACHE[k]||'').length*2)/1024; }); }catch(e){}
   try{ for(var _si=0;_si<localStorage.length;_si++){ var _sk=localStorage.key(_si)||""; _tot+=(_sk.length+(localStorage.getItem(_sk)||"").length)*2/1024; } }catch(e){}
   const _mb=function(x){ return x>=1024?(x/1024).toFixed(1)+" MB":Math.round(x)+" KB"; };
-  const nImg=Object.keys(DB.overrides||{}).filter(m=>DB.overrides[m]&&DB.overrides[m].img).length;
-  $("dbInfo").textContent = "当前资料库：内置 "+PRODUCTS.length+" 型号 + 本地新增 "+nC+" = "+(PRODUCTS.length+nC)+"；已更新参数型号："+nO+" 个；常用规格参数 "+nS+" 条。 · 自定义图片 "+nImg+" 张 · 资料库约 "+_mb(_sz)+" · 图片通道约 "+_mb(_isz)+" · 本机共约 "+_mb(_tot)+"（浏览器上限约 5 MB）";
+  const nImg=Object.keys(HP_IMG_CACHE||{}).length;
+  $("dbInfo").textContent = "当前资料库：内置 "+PRODUCTS.length+" 型号 + 本地新增 "+nC+" = "+(PRODUCTS.length+nC)+"；已更新参数型号："+nO+" 个；常用规格参数 "+nS+" 条。 · 本地图片 "+nImg+" 张（IndexedDB，不占 5MB）约 "+_mb(_isz)+" · 本机参数约 "+_mb(_sz)+" / 共 "+_mb(_tot)+"（浏览器上限约 5 MB）";
   $("dbStat").textContent = "产品库："+(PRODUCTS.length+nC)+" 型号 · 报价语言："+Object.keys(LANGS).length+" 种";
 }
 /* ---------- 常用规格参数库：填写即自动收集，便于下次跨型号复用 ---------- */
@@ -1329,8 +1424,8 @@ function hpCleanUnusedImages(opt){
   opt=opt||{};
   var act=hpActiveModels();
   var removed=0, freedKB=0, kept=null, itemsChanged=false;
-  /* ① 整库图片字典：只保留在用的型号 */
-  var imgs=loadJSON(DBIMG_KEY,null);
+  /* ① 整库图片字典（v200：来自 IndexedDB 缓存，不再写 localStorage）：只保留在用的型号 */
+  var imgs=HP_IMG_CACHE||{};
   if(imgs&&typeof imgs==='object'&&!Array.isArray(imgs)){
     var nxt={};
     Object.keys(imgs).forEach(function(m){
@@ -1338,7 +1433,8 @@ function hpCleanUnusedImages(opt){
       else { removed++; freedKB+=hpKb(imgs[m]); }
     });
     kept=nxt;
-    try{ localStorage.setItem(DBIMG_KEY,JSON.stringify(nxt)); }catch(e){}
+    try{ hpIdbDel(Object.keys(imgs).filter(function(m){ return !nxt[m]; })); }catch(e){}
+    HP_IMG_CACHE=nxt;
   }
   /* ② per-model 独立键里的孤儿 */
   try{
@@ -1413,7 +1509,7 @@ function hpShrinkImg(url){
   });
 }
 async function hpCompressKeptImages(act,rep){
-  var jobs=[], imgs=loadJSON(DBIMG_KEY,null)||{}, changed=false;
+  var jobs=[], imgs=HP_IMG_CACHE||{}, changed=false;
   Object.keys(imgs).forEach(function(m){
     if(!act[m]||!hpIsImg(imgs[m])) return;
     var old=imgs[m];
@@ -1445,7 +1541,7 @@ async function hpCompressKeptImages(act,rep){
   }catch(e){}
   await Promise.all(jobs);
   if(changed){
-    try{ localStorage.setItem(DBIMG_KEY,JSON.stringify(imgs)); }catch(e){}
+    try{ HP_IMG_CACHE=imgs; hpIdbPutMap(imgs); }catch(e){}
     try{ localStorage.setItem(DB_KEY,JSON.stringify(splitDbImages().db)); }catch(e){}
     try{ localStorage.setItem(ITEMS_KEY,JSON.stringify(items)); }catch(e){}
   }
@@ -1457,7 +1553,7 @@ async function hpCleanAllImages(btn){
   try{
     /* 清理前自动下载一份完整备份（含全部图片），随时可恢复 */
     try{
-      var bak={_app:'huipu-quotation',_type:'image-clean-backup',_at:new Date().toISOString(),db:DB,dbimg:loadJSON(DBIMG_KEY,null)||{},items:items};
+      var bak={_app:'huipu-quotation',_type:'image-clean-backup',_at:new Date().toISOString(),db:DB,dbimg:HP_IMG_CACHE||{},items:items};
       var blob=new Blob([JSON.stringify(bak)],{type:'application/json'});
       var nm='huipu_图片清理备份_'+new Date().toISOString().slice(0,10)+'.json';
       if(typeof triggerDownload==='function') triggerDownload(blob,nm,'图片清理前备份');
@@ -1486,27 +1582,24 @@ async function hpCleanAllImages(btn){
 
 let _quotaWarned=false;
 function saveJSON(k,v){
+  /* v200：旧图片键若被残留代码调用，直接转存 IndexedDB，绝不再写 localStorage */
+  if(k===DBIMG_KEY){
+    try{ hpIdbPutMap(v||{}); localStorage.removeItem(k); return true; }catch(e){}
+  }
   try{ localStorage.setItem(k,JSON.stringify(v)); return true; }
   catch(e){
-    // 写入失败（绝大多数是本机存储配额被图片 base64 撑满）必须让用户知道，
-    // 否则「更新到数据库」看似成功、实际没存上，下次打开又回到旧数据。
     const quota = !!(e && (e.name==="QuotaExceededError"||e.name==="NS_ERROR_DOM_QUOTA_REACHED"||e.code===22||e.code===1014));
-    /* v185：配额满先自动清一次无用图片，再用清理后的数据重试；不再直接弹「保存失败」 */
-    if(quota && !_hpCleaning){
-      _hpCleaning=true;
-      try{
-        var c=hpCleanUnusedImages({silent:true});
-        var retryV=(k===DBIMG_KEY && c.kept)?c.kept:v;
-        try{
-          localStorage.setItem(k,JSON.stringify(retryV));
-          if(c.removed){ try{ syncBadge('🧹 存储已满：已自动清理 '+c.removed+' 张无用图片并保存成功'); }catch(_){} }
-          return true;
-        }catch(e2){}
-      } finally { _hpCleaning=false; }
+    /* v200：若云端旧 DB 仍带 overrides[].img，剥掉图片再重试（根治重复写） */
+    var retryV=v;
+    if(quota && k===DB_KEY && v && v.overrides) retryV=hpStripDbImgs(v);
+    if(retryV!==v){
+      try{ localStorage.setItem(k,JSON.stringify(retryV)); return true; }catch(e2){}
     }
     if(quota && !_quotaWarned){
       _quotaWarned=true;
-      try{ alert("⚠ 本机存储空间不足，本次未保存成功！\n\n已自动清理无用图片仍不够。\n请到「资料库管理」点「🧹 清理无用图片」（会自动备份、删除无用图并压缩保留图），然后再点「⤴ 更新到数据库」。"); }catch(_){}
+      /* v200：不再弹模态窗打断操作，只写底部状态条 + 轻提示 */
+      try{ syncBadge('⚠ 本机参数存储已满，本次未落盘；图片已走 IndexedDB，点「🧹 清理无用图片」可再释放空间'); }catch(_){}
+      try{ if(typeof toast==='function') toast('⚠ 本机参数存储已满，详见底部状态栏',5000); }catch(_){}
     }
     try{ console.warn("saveJSON failed", k, e); }catch(_){}
     return false;
@@ -1684,14 +1777,26 @@ async function requireLogin(){
 // 不参与多端/多账号实时同步；但写入保存快照（snapRec）供管理员后台查看。
 const CLOUD_KEYS = [CUST_KEY, ITEMS_KEY, CFG_KEY, "huipu_terms_v1", DB_KEY, DBIMG_KEY];
 function gatherState(){
-  const o={}; CLOUD_KEYS.forEach(k=>{ const v=localStorage.getItem(k); if(v!=null){ try{ o[k]=JSON.parse(v); }catch(e){} } }); return o;
+  const o={};
+  CLOUD_KEYS.forEach(function(k){
+    /* v200：图片来自 IndexedDB 缓存；DB 参数写回时剥离 img，杜绝重复与爆仓 */
+    if(k===DBIMG_KEY){ o[k]=Object.assign({},HP_IMG_CACHE||{}); return; }
+    var v=localStorage.getItem(k); if(v==null) return;
+    try{ o[k]=(k===DB_KEY?hpStripDbImgs(JSON.parse(v)):JSON.parse(v)); }catch(e){}
+  });
+  return o;
 }
 function applyState(state, withDb){
   if(!state||typeof state!=="object") return;
   // 卖方信息不随载入记录覆盖：每个人只管理自己的（即使管理员载入员工报价，也不改写本机卖方）
   // 资料库（DB/DBIMG）默认不随载入旧报价单回退——旧快照里的资料库会把已更新的参数/图片覆盖回旧版！
   // 但 pullCloud（云端实时状态拉取）传 withDb=true：此时资料库以云端为准（后台改动必须同步到软件端）
-  CLOUD_KEYS.forEach(k=>{ if(k===SELLER_KEY) return; if(!withDb&&(k===DB_KEY||k===DBIMG_KEY)) return; if(k in state) saveJSON(k, state[k]); });
+  /* v200：图片键永不写 localStorage；DB 键先剥掉 overrides[].img 再落盘 */
+  CLOUD_KEYS.forEach(function(k){
+    if(k===SELLER_KEY || k===DBIMG_KEY) return;
+    if(!withDb && k===DB_KEY) return;
+    if(k in state) saveJSON(k, k===DB_KEY?hpStripDbImgs(state[k]):state[k]);
+  });
   // withDb：把云端资料库刷新进内存（DB 变量 + 图片通道），并落盘
   if(withDb && (state[DB_KEY]||state[DBIMG_KEY]||Object.keys(state).some(k=>k.indexOf("huipu_dbimg_m_")===0))){
     try{
@@ -1706,6 +1811,7 @@ function applyState(state, withDb){
       const cloudM={}; Object.keys(cimg).forEach(m=>cloudM[m]=1);
       Object.keys(DB.overrides||{}).forEach(m=>{ const t=DB.overrides[m]; if(t&&t.img&&!cloudM[m]){ delete t.img; } });
       Object.keys(cimg).forEach(m=>{ const t=DB.overrides[m]=DB.overrides[m]||{}; t.img=cimg[m]; });
+      try{ hpIdbPutMap(cimg); HP_IMG_CACHE=Object.assign({},HP_IMG_CACHE||{},cimg); }catch(e){} /* v200：图片一份进 IndexedDB */
       saveDB_noPush();
       try{ hpDbSnapTake(); }catch(e){} // v147：云端拉回后重置差分基线
     }catch(e){}
@@ -1744,6 +1850,8 @@ let _pushTimer=null;
 // 员工端：拉取共享资料库（管理员维护）合并到本机（custom/overrides 云端优先，常用参数取云端）
 async function mergeCloudDb(){
   try{
+    /* v200：先从 IndexedDB 取回本机图片缓存，绝不再读 localStorage 图片键 */
+    try{ var _idbImgs=await hpIdbAll(); HP_IMG_CACHE=Object.assign({},HP_IMG_CACHE||{},_idbImgs||{}); }catch(e){}
     const { data: st } = await cloud.database.from("quotation_state").select("data, updated_at").eq("workspace_id", WS_ID).maybeSingle();
     if(st && st.data && st.data[DB_KEY]){
       const cdb=st.data[DB_KEY]||{};
@@ -1758,7 +1866,7 @@ async function mergeCloudDb(){
       };
       // v158：图片按型号独立键（huipu_dbimg_m_型号）+ 旧键回填；云端为权威——
       // 本机图仅当云端仍认识该型号（custom/overrides/图存在）时保留，后台彻底删除的产品不再被本机旧图复活
-      const localImgs=loadJSON(DBIMG_KEY,null)||{};
+      const localImgs=HP_IMG_CACHE||{}; /* v200 */
       const cimg={};
       Object.keys(st.data).forEach(k=>{ if(k.indexOf("huipu_dbimg_m_")===0){ const mm=k.slice(14); if(st.data[k]) cimg[mm]=st.data[k]; } });
       Object.keys(st.data[DBIMG_KEY]||{}).forEach(m=>{ if(cimg[m]===undefined) cimg[m]=st.data[DBIMG_KEY][m]; });
@@ -4909,7 +5017,7 @@ function bind(){
   };
   $("dbClear").onclick=()=>{
     if(confirm("确定清空本地资料库？（内置产品库不受影响，仅清除本地新增型号和你改过的参数/图片；常用规格参数库会保留）")){
-      DB={overrides:{},custom:{},specLib:DB.specLib||[]}; try{ localStorage.removeItem(DBIMG_KEY); }catch(e){} saveDB(); renderItems(); renderPreview(); renderSpecLib();
+      DB={overrides:{},custom:{},specLib:DB.specLib||[]}; try{ hpIdbClear(); }catch(e){} try{ localStorage.removeItem(DBIMG_KEY); }catch(e){} saveDB(); renderItems(); renderPreview(); renderSpecLib();
     }
   };
   $("specLibClear").onclick=()=>{
@@ -6080,7 +6188,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=199', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=200', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6278,7 +6386,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 199;
+  var APP_VER = 200;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
