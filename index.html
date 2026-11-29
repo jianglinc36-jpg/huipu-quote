@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v190</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v191</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -5935,8 +5935,31 @@ function pv90AskRefresh(){
 async function pv90SyncSys(){
   if(!cloudReady()) return;
   try{
-    const r=await withTimeout(cloud.database.from("quotation_state").select("data").eq("workspace_id",WS_ID).maybeSingle(),15000);
-    const st=(r.data&&r.data.data)||{};
+    /* v191：直连优先（与后台保存同一条 JWT 链路）。supabase-js 会话对象失效时
+       会退化成匿名请求被 RLS 过滤，maybeSingle() 返回 null 却不报错，导致静默拿到
+       空数据 —— 后台表现为「保存的数据全没了」，员工端表现为模板永远不同步。 */
+    var st={};
+    try{
+      var _tok='';
+      try{
+        for(var _i=0;_i<localStorage.length;_i++){
+          var _k=localStorage.key(_i);
+          if(_k&&/^sb-.*-auth-token$/.test(_k)){
+            var _o=JSON.parse(localStorage.getItem(_k)||'{}');
+            _tok=(_o&&(_o.access_token||(_o.currentSession&&_o.currentSession.access_token)))||'';
+            if(_tok) break;
+          }
+        }
+      }catch(e){}
+      if(_tok){
+        var _r=await fetch(SUPABASE_URL+'/rest/v1/quotation_state?select=data&workspace_id=eq.'+encodeURIComponent(WS_ID),{headers:{apikey:SUPABASE_ANON,Authorization:'Bearer '+_tok},cache:'no-store'});
+        if(_r.ok){ var _j=JSON.parse(await _r.text()||'[]'); st=(_j&&_j[0]&&_j[0].data)||{}; }
+      }
+    }catch(e){}
+    if(!st||!Object.keys(st).length){
+      const r=await withTimeout(cloud.database.from("quotation_state").select("data").eq("workspace_id",WS_ID).maybeSingle(),15000);
+      st=(r.data&&r.data.data)||{};
+    }
     const sys=st["huipu_sys_v1"]||{};
     TPL_SET=sys.settings||null; // v136：后台模板（下拉候选 + 参数行重建的唯一来源）
     /* v164：PQS 模板只由后台维护，前端只读 */
@@ -6034,7 +6057,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=190', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=191', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6232,7 +6255,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 190;
+  var APP_VER = 191;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
