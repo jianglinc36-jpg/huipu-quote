@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=190', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=191', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v190</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v191</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -356,6 +356,31 @@ async function pqsSyncPending(fromTimer){
     var base=null;
     try{ base=await hpRestGetState(8000); }catch(e){ lastErr=String((e&&e.message)||e||''); }
     if(!base||!Object.keys(base).length) base=_stateCache;
+    /* v191：曾经成功读到过数据（有本机快照）却突然读空 = 会话/RLS 异常。
+       此时若继续 upsert 只含 huipu_sys_v1 的整列 data，会把资料库、图片、报价清单等
+       其它云键全部抹掉。直接暂停写入并提示重新登录，待恢复后队列自动补传。 */
+    var _bak=stateBakRead();
+    var _bakN=_bak?Object.keys(_bak.st||{}).length:0;
+    var _baseN=base?Object.keys(base).length:0;
+    if(_bakN>=3 && (_baseN===0 || _baseN<Math.ceil(_bakN/2))){
+      pqsState('❌ 已暂停同步：云端读取异常，为防止覆盖其它数据，请退出重新登录后再试','#c5221f');
+      try{ badge('⚠ 模板已存本机，云端暂未同步（请先重新登录后台）',false,10000); }catch(e){}
+      pqsScheduleSync();
+      return false;
+    }
+    /* v191：云端读到了模板，但待写模板几乎是空的（空表单误点保存）→ 拒绝覆盖 */
+    try{
+      var _cloudP=((base[SYS_KEY]||{}).settings||{}).pqs||{};
+      function _ne(x){ return Object.keys(x||{}).filter(function(k){ return ['_savedAt','pqsDb','hiddenFields','customParams','products'].indexOf(k)<0 && String(x[k]==null?'':x[k]).trim()!==''; }).length; }
+      var _cn=_ne(_cloudP), _on=_ne(pend.o);
+      if(_cn>=5 && _on<Math.ceil(_cn*0.3)){
+        pqsState('❌ 已阻止：云端模板有 '+_cn+' 项内容，待写模板只有 '+_on+' 项。请点「🔄 重新读取云端」后再改','#c5221f');
+        try{ badge('❌ 已阻止空模板覆盖云端数据',false,10000); }catch(e){}
+        try{ localStorage.removeItem(PQS_PENDING_KEY); }catch(e){}
+        _pqsPendingMem=null;
+        return false;
+      }
+    }catch(e){}
     /* v190：云端行读不到、本机缓存也为空时，不再放弃写入 —— 用 upsert 新建行。
        旧版这里直接 else 跳过，形成「永远只存本机、云端一行都没有」的死锁，
        员工端自然永远拉不到后台新模板。只写 huipu_sys_v1，不覆盖其它云键。 */
@@ -536,12 +561,50 @@ async function onAuthOK(phone){
 /* ================= 云端读写 ================= */
 var IMG_PFX="huipu_dbimg_m_"; // v158：图片按型号独立键，传图/删图只写单键（14KB），不再整库 2MB 重传
 var _stateCache=null, _writeChain=null;
+/* ===== v191：本机状态快照（排除 2MB 图片键；只用于云端读不到时「显示恢复」，绝不参与整列写入）===== */
+var STATE_BAK_KEY='hp_admin_state_bak_v1';
+function stateBakRead(){
+  try{ var o=JSON.parse(localStorage.getItem(STATE_BAK_KEY)||'null'); return (o&&o.st&&o.at)?o:null; }catch(e){ return null; }
+}
+function stateBakWrite(st){
+  try{
+    var out={at:Date.now(),st:{}};
+    Object.keys(st||{}).forEach(function(k){
+      if(k.indexOf('huipu_dbimg')===0) return; /* 图片按型号/整键都很大，不落本机 */
+      out.st[k]=st[k];
+    });
+    localStorage.setItem(STATE_BAK_KEY,JSON.stringify(out));
+  }catch(e){}
+}
+function stateBakAge(){ var b=stateBakRead(); if(!b) return ''; try{ return new Date(b.at).toLocaleString('zh-CN',{hour12:false}); }catch(e){ return ''; } }
+/* v191：读取改为「直连优先」——v184 起保存已经走带登录 JWT 的 PostgREST 直连，
+   而页面初始化仍走 supabase-js；一旦会话对象失效，supabase-js 变成匿名请求被 RLS
+   过滤，maybeSingle() 返回 null 却不抛错 → 页面把空对象当成功 → 后台所有表单空白，
+   用户以为「保存的数据没了」，实际云端数据完好。 */
 async function readState(force){
   if(!force&&_stateCache) return _stateCache;
-  var r=await withTimeout(cloud.database.from("quotation_state").select("data").eq("workspace_id",WS_ID).maybeSingle(),20000);
-  var st=(r.data&&r.data.data)||{};
-  if(force||!_stateCache) _stateCache=st; // v158：首次读取也进缓存，之后保存零读
-  return st;
+  var st=null, lastErr=null;
+  /* ① 直连（与保存同一条链路、同一个 token） */
+  try{ var s1=await hpRestGetState(9000); if(s1&&Object.keys(s1).length) st=s1; }
+  catch(e){ lastErr=e; }
+  /* ② 回退 supabase-js */
+  if(!st){
+    try{
+      var r=await withTimeout(cloud.database.from("quotation_state").select("data").eq("workspace_id",WS_ID).maybeSingle(),12000);
+      if(r&&r.error) throw r.error;
+      var s2=(r&&r.data&&r.data.data)||{};
+      if(s2&&Object.keys(s2).length) st=s2;
+    }catch(e){ lastErr=e; }
+  }
+  if(st){
+    _stateCache=st;
+    stateBakWrite(st);
+    window.__hpStateFromBak=false;
+    return st;
+  }
+  /* ③ 三条路都读空：绝不容许把 {} 当成功（否则下一次保存会整列覆盖，把资料库/图片/清单全抹掉） */
+  window.__hpStateFromBak=true;
+  throw new Error('云端读取为空（'+(lastErr?String(lastErr.message||lastErr).slice(0,70):'无数据行或登录已失效')+'）');
 }
 function writeStateKeys(patch){
   // v158：零读快写——本地全量缓存合并后直接整列写，省掉每次保存约 2MB 的整行下行（egress 超限导致全站变卡的根因）。
@@ -610,7 +673,20 @@ async function loadSysAndDb(){
     SYS=st[SYS_KEY]||{features:{},settings:{}};
     await tplEnsureCats(); // v155：按分类补齐独立模板（只补一次，绝不覆盖用户已建模板）
     tplBackupOnce(); // v154：每天首次打开后台自动备份模板快照（当天已有则跳过）
-  }catch(e){ badge("云端数据加载失败："+(e.message||e)); }
+  }catch(e){
+    /* v191：云端读不到时，用上次成功读取的本机快照把界面填回去，并明确告诉用户
+       「数据没丢，只是暂时读不到」，避免用户面对空表单误以为数据被删、更避免误点保存。 */
+    var _bk=stateBakRead();
+    if(_bk&&_bk.st){
+      DB=_bk.st[DB_KEY]||{overrides:{},custom:{},specLib:[]};
+      SYS=_bk.st[SYS_KEY]||{features:{},settings:{}};
+      window.__hpStateFromBak=true;
+      try{ badge('⚠ 云端暂时读不到，已显示本机上次备份（'+stateBakAge()+'）。数据没丢；请先退出重新登录再刷新，期间不要点保存。',false,14000); }catch(_){ }
+      try{ var _sb=$("sysBadge"); if(_sb) _sb.style.background='#9a5b00'; }catch(_){ }
+    }else{
+      try{ badge('云端数据加载失败：'+(e.message||e)+'（请确认已登录同一账号后刷新）',false,14000); }catch(_){ }
+    }
+  }
 }
 function splitDbImages(){
   var imgs={},ov={};
@@ -2438,6 +2514,7 @@ function pqsBindProd(){
 
 function renderPqs(M){
   var p=(SYS.settings&&SYS.settings.pqs)||{};
+  var _dataSrc=window.__hpStateFromBak?('⚠ 本机备份 '+stateBakAge()+' · 云端暂不可用'):'☁ 云端（已连通）';
   /* v172：显示云端上次保存时间，点完保存后随时可核对「到底存进去没有」 */
   var _lastSave;
   try{
@@ -2492,7 +2569,7 @@ function renderPqs(M){
     +'<div class="bar"><label style="width:52px;flex:none">主图</label><input type="file" id="pq_pic1" accept="image/*" style="flex:0 1 260px"><button class="btn sm ghost" id="pq_pic1_clr">清除主图</button><span id="pq_picture_state" class="hint">'+(p.picture?'已设置主图':'未设置主图（前端自动取资料库图片）')+'</span></div>'
     +'<div class="bar"><label style="width:52px;flex:none">副图</label><input type="file" id="pq_pic2" accept="image/*" style="flex:0 1 260px"><button class="btn sm ghost" id="pq_pic2_clr">清除副图</button><span id="pq_picture2_state" class="hint">'+(p.picture2?'已设置副图':'未设置副图')+'</span></div>'
     +'<div id="pqsPicPrev" style="display:flex;gap:14px;align-items:flex-start;margin:8px 0;min-height:20px"></div>'
-    +'<div class="bar" style="margin-top:14px;flex-wrap:wrap;align-items:center;gap:10px"><button class="btn" id="pqSave">💾 保存模板到云端</button><button class="btn sm ghost" id="pqProbe">🔍 云端自检</button><span id="pqSaveState" style="font-size:12.5px;font-weight:700;min-width:210px;color:#666">'+esc(_lastSave)+'</span><span class="hint">保存后员工端点「↻ 同步模板」或等 1 分钟自动同步；点「云端自检」可确认模板是否真的写进数据库</span></div></div>';
+    +'<div class="bar" style="margin-top:14px;flex-wrap:wrap;align-items:center;gap:10px"><button class="btn" id="pqSave">💾 保存模板到云端</button><button class="btn sm ghost" id="pqProbe">🔍 云端自检</button><button class="btn sm ghost" id="pqReloadCloud">🔄 重新读取云端</button><span id="pqSaveState" style="font-size:12.5px;font-weight:700;min-width:210px;color:#666">'+esc(_lastSave)+'</span><span class="hint">数据来源：'+esc(_dataSrc)+' · 保存后员工端点「↻ 同步模板」或等 1 分钟自动同步；「云端自检」可确认是否写进数据库；Shift+点保存可强制以空模板覆盖</span></div></div>';
   M.innerHTML=h;
   pqsInitProducts(p);
   pqsRenderPicPrev();
@@ -2509,6 +2586,20 @@ function renderPqs(M){
   $("pq_pic1_clr").onclick=function(){ pqsSetPic('picture',''); };
   $("pq_pic2").onchange=function(){ var f=this.files&&this.files[0]; if(!f) return; var self=this; pqsReadImage(f,function(u){ pqsSetPic('picture2',u); }); self.value=''; };
   $("pq_pic2_clr").onclick=function(){ pqsSetPic('picture2',''); };
+  /* v191：一键重新读取云端并整页重渲染，会话恢复后不用手动清缓存 */
+  $("pqReloadCloud").onclick=async function(){
+    var b=this; b.disabled=true;
+    pqsState('⏳ 正在重新读取云端…','#1F4E79');
+    try{
+      var st=await readState(true);
+      SYS=st[SYS_KEY]||{features:{},settings:{}};
+      DB=st[DB_KEY]||{overrides:{},custom:{},specLib:[]};
+      try{ showTab('pqs'); }catch(e){}
+      try{ badge('✅ 已从云端重新加载（'+Object.keys(st).length+' 个云键）',true,7000); }catch(e){}
+    }catch(e){
+      pqsState('❌ 重新读取失败：'+String((e&&e.message)||e).slice(0,90)+'（请退出重新登录后刷新）','#c5221f');
+    }finally{ try{ b.disabled=false; }catch(e){} }
+  };
   /* v190：云端自检 —— 直接回答「我改的到底存进数据库没有」 */
   $("pqProbe").onclick=async function(){
     var b=this; b.disabled=true;
@@ -2528,7 +2619,7 @@ function renderPqs(M){
       pqsState('❌ 云端读取失败：'+String((e&&e.message)||e).slice(0,100),'#c5221f');
     }finally{ b.disabled=false; }
   };
-  $("pqSave").onclick=async function(){
+  $("pqSave").onclick=async function(ev){
     var btn=this, st=$("pqSaveState");
     if(btn.disabled) return;
     var setState=function(txt,color,busy){
@@ -2568,6 +2659,18 @@ function renderPqs(M){
       /* v173：保存前规格再自动去重一次 */
       var _sd=pqsDedupeSpec(o.features||'',false);
       if(_sd.dup){ o.features=_sd.text; var _fe=$("pq_features"); if(_fe) _fe.value=_sd.text; }
+      /* v191：页面若因读取异常显示空表单，点保存会把云端完整模板整片清空 —— 拦截。
+         确实要清空全部字段时，按住 Shift 再点保存即可强制。 */
+      try{
+        var _cp=(SYS.settings&&SYS.settings.pqs)||{};
+        function _ne2(x){ return Object.keys(x||{}).filter(function(k){ return ['_savedAt','pqsDb','hiddenFields','customParams','products'].indexOf(k)<0 && String(x[k]==null?'':x[k]).trim()!==''; }).length; }
+        var _c2=_ne2(_cp), _o2=_ne2(o);
+        if(!(ev&&ev.shiftKey) && _c2>=5 && _o2<Math.ceil(_c2*0.3)){
+          setState('❌ 已阻止保存：云端模板有 '+_c2+' 项内容，当前表单几乎为空（'+_o2+' 项）。请先点「🔄 重新读取云端」','#c5221f',false);
+          bag('❌ 已阻止空模板覆盖云端数据；确认要清空请 Shift+点保存','#c5221f',10000);
+          return;
+        }
+      }catch(e){}
       o._savedAt=new Date().toISOString();
       SYS.settings=SYS.settings||{};
       SYS.settings.pqs=o;
@@ -2642,7 +2745,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 190, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 191, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
