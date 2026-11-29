@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=193', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=194', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v193</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v194</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -385,30 +385,28 @@ async function pqsSyncPending(fromTimer){
        旧版这里直接 else 跳过，形成「永远只存本机、云端一行都没有」的死锁，
        员工端自然永远拉不到后台新模板。只写 huipu_sys_v1，不覆盖其它云键。 */
     {
-      var merged=Object.assign({},base||{});
-      var sys=Object.assign({},merged[SYS_KEY]||{});
+      /* v194：统一走 writeStateKeys 串行队列（含 220ms 合并窗口）。
+         旧写法自己整列 POST，与资料库保存并发时两条链路各基于旧快照覆盖整列 data，
+         会把刚删的清单或刚存的模板互相抹掉 —— 「改了没保存 / 前端不更新」的根因之一。 */
+      if(base&&Object.keys(base).length) _stateCache=Object.assign({},_stateCache||{},base);
+      var sys=Object.assign({},(_stateCache[SYS_KEY]||{}));
       sys.settings=Object.assign({},sys.settings||{});
       sys.settings.pqs=pend.o;
-      merged[SYS_KEY]=sys;
-      for(var att=0;att<3;att++){
-        if(att) await new Promise(function(rs){ setTimeout(rs,1500*att); });
-        try{
-          await hpRestWriteState(merged,20000);
-          _stateCache=merged; SYS=sys;
-          try{ localStorage.removeItem(PQS_PENDING_KEY); }catch(e){}
-          _pqsPendingMem=null;
-          if(_pqsSyncTimer){ clearInterval(_pqsSyncTimer); _pqsSyncTimer=null; }
-          pqsState('✅ 保存成功 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false})+' 已写入云端','#1a7a3c');
-          try{ badge('✅ 模板已同步到云端（员工端刷新或 1 分钟内自动生效）',true,6000); }catch(e){}
-          return true;
-        }catch(e){ lastErr=String((e&&e.message)||e||''); }
-      }
+      var patch={}; patch[SYS_KEY]=sys;
+      try{
+        await writeStateKeys(patch);
+        SYS=sys;
+        try{ localStorage.removeItem(PQS_PENDING_KEY); }catch(e){}
+        _pqsPendingMem=null;
+        if(_pqsSyncTimer){ clearInterval(_pqsSyncTimer); _pqsSyncTimer=null; }
+        pqsState('✅ 保存成功 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false})+' 已写入云端（员工端 20 秒内自动跟随）','#1a7a3c');
+        try{ badge('✅ 模板已同步到云端（员工端 20 秒内自动生效）',true,6000); }catch(e){}
+        return true;
+      }catch(e){ lastErr=String((e&&e.message)||e||''); }
     }
   } finally { _pqsSyncing=false; }
-  if(fromTimer){
-    pqsState('⚠ 云端暂未同步（已存本机，自动重试中）：'+lastErr.slice(0,54),'#9a5b00');
-    try{ badge('⚠ 模板已存本机，云端同步中，将自动重试',false,8000); var b=$('sysBadge'); if(b) b.style.background='#9a5b00'; }catch(e){}
-  }
+  pqsState('⚠ 云端暂未写入（已存本机，20 秒后自动重试）：'+lastErr.slice(0,54),'#9a5b00');
+  try{ badge('⚠ 模板已存本机，云端同步中，将自动重试',false,8000); var b=$('sysBadge'); if(b) b.style.background='#9a5b00'; }catch(e){}
   pqsScheduleSync();
   return false;
 }
@@ -606,12 +604,25 @@ async function readState(force){
   window.__hpStateFromBak=true;
   throw new Error('云端读取为空（'+(lastErr?String(lastErr.message||lastErr).slice(0,70):'无数据行或登录已失效')+'）');
 }
+/* v194：短窗口合并写入 —— 云端状态行约 2MB（143 张图片），每调用一次就整行上传。
+   旧写法里批量删除会为每个型号各写一次、最后再写一次，删 6 个型号要串行传 14MB，
+   这就是「彻底删除反应很慢」的根因。现在 220ms 内的所有 patch 合并为一次写；
+   模板保存与资料库保存共用同一条串行队列，彻底消除两条链路并发整列写互相覆盖。 */
+var _pendPatch=null,_pendWaiters=[],_pendTimer=null;
 function writeStateKeys(patch){
-  // v158：零读快写——本地全量缓存合并后直接整列写，省掉每次保存约 2MB 的整行下行（egress 超限导致全站变卡的根因）。
-  // patch 值为 null 表示删除该顶层键。失败重试时才强制重读云端（防覆盖他人改动）；串行队列避免并发保存交叉覆盖。
-  if(!_writeChain){ _writeChain=Promise.resolve(); }
-  _writeChain=_writeChain.then(function(){ return _writeStateCore(patch); },function(){ return _writeStateCore(patch); });
-  return _writeChain;
+  return new Promise(function(resolve,reject){
+    if(!_pendPatch){ _pendPatch={}; _pendWaiters=[]; }
+    Object.keys(patch||{}).forEach(function(k){ _pendPatch[k]=patch[k]; });
+    _pendWaiters.push({ok:resolve,err:reject});
+    if(_pendTimer) return;
+    _pendTimer=setTimeout(function(){
+      _pendTimer=null;
+      var p=_pendPatch,w=_pendWaiters; _pendPatch=null; _pendWaiters=[];
+      if(!_writeChain) _writeChain=Promise.resolve();
+      _writeChain=_writeChain.then(function(){ return _writeStateCore(p); },function(){ return _writeStateCore(p); });
+      _writeChain.then(function(v){ w.forEach(function(x){ x.ok(v); }); },function(e){ w.forEach(function(x){ x.err(e); }); });
+    },220);
+  });
 }
 async function _writeStateCore(patch){
   var lastErr=null;
@@ -1401,8 +1412,10 @@ function renderDbTable(){
     if(!confirm("⚠ 彻底删除型号「"+m+"」？\n\n· 从后台资料库、员工端、所有下拉与「从现有资料库调用」列表永久移除\n· 同时清除该型号的参数、价格、规格与图片\n· 已生成的报价单 / 历史记录不受影响\n\n此操作默认不可恢复（误删可用上方「↩ 恢复全部彻底删除」找回）。确定删除？")) return;
     DB.deleted=DB.deleted||{}; DB.deleted[m]=true;
     delete DB.custom[m]; delete DB.overrides[m];
-    try{ var pd={}; pd[IMG_PFX+m]=null; await writeStateKeys(pd); }catch(e){}
-    try{ await saveDb(); showTab("db"); }catch(e){ alert("保存失败："+(e.message||e)); }
+    /* v194：图片键 + 资料库合并为一次云端写，不再串行两次 2MB 上传 */
+    var patch={}; Object.keys(DB.deleted).forEach(function(x){ patch[IMG_PFX+x]=null; });
+    var s=splitDbImages(); var dbOut=Object.assign({},s.db||{}); delete dbOut.specCands; patch[DB_KEY]=dbOut;
+    try{ await writeStateKeys(patch); showTab("db"); }catch(e){ alert("保存失败："+(e.message||e)); }
   };});
 }
 var PROD_FIELDS=[["model","型号 *"],["category","类别"],["brand","品牌"],["power","功率"],["voltage","电压"],["frequency","频率"],["windspeed","风速"],["gears","档位"],["material","材质"],["packing","装箱量/包装"],["net_weight","净重"],["gross_weight","毛重"],["inner_box","内盒"],["outer_box","外箱"],["prod_size","产品尺寸"],["moq","起订量"],["price_rmb","底价 RMB"]]; // v151：移除「底价 USD」——美元价由前端按汇率自动折算，以人民币底价为准
@@ -1798,17 +1811,20 @@ function openTemplate(){
 function batchDeleteSel(){
   var ms=selectedModels();
   if(!ms.length){ alert("请先勾选要删除的产品"); return; }
-  var ndel=0,nhid=0;
-  ms.forEach(function(m){ if(DB.custom[m]&&!PROD_MAP[m]) ndel++; else nhid++; });
   if(!confirm("选中 "+ms.length+" 个型号，将全部【彻底删除】：\n· 从资料库、员工端、所有下拉永久移除\n· 参数、价格、规格、图片一并清除\n· 误删可用上方「↩ 恢复全部彻底删除」找回\n\n确定执行？")) return;
   DB.deleted=DB.deleted||{};
   ms.forEach(function(m){
     DB.deleted[m]=true;
     delete DB.custom[m]; delete DB.overrides[m];
-    try{ var pd={}; pd[IMG_PFX+m]=null; writeStateKeys(pd); }catch(e){}
   });
+  /* v194：所有图片键删除 + 资料库写入合并成一次云端写（旧版 N+1 次，删 6 个要传 14MB）；
+     顺带把历史删除清单里可能残留的孤儿图键一并清掉。 */
+  var patch={};
+  Object.keys(DB.deleted).forEach(function(m){ patch[IMG_PFX+m]=null; });
+  var s=splitDbImages(); var dbOut=Object.assign({},s.db||{}); delete dbOut.specCands; patch[DB_KEY]=dbOut;
   (async function(){
-    try{ await saveDb(); badge("批量删除完成 ✓",true); showTab("db"); }catch(e){ alert("保存失败："+(e.message||e)); }
+    try{ await writeStateKeys(patch); badge("批量删除完成 ✓（"+ms.length+" 个型号已彻底删除 · 一次同步）",true); showTab("db"); }
+    catch(e){ alert("保存失败："+(e.message||e)); }
   })();
 }
 function batchEditFields(){
@@ -2730,9 +2746,9 @@ function renderPqs(M){
       SYS.settings.pqs=o;
       /* v184：先落本机（刷新 / 断网都不丢），立即反馈成功；云端在后台写入并自动重试 */
       var local=pqsQueuePending(o);
-      setState(local?'✅ 已保存到本机，正在同步云端…':'⚠ 本机缓存已满，数据暂留本页，请勿关闭窗口，正在同步云端…',local?'#9a5b00':'#c5221f',false);
-      bag(local?'✅ 模板已保存（本机），正在同步云端…':'⚠ 本机缓存不足，正在同步云端，请勿关闭本页',local?'#9a5b00':'#c5221f',8000);
-      pqsSyncPending(true); /* 不 await：界面立即可继续操作，同步结果自动刷新状态条 */
+      setState(local?'⏳ 已存本机，正在写入云端…':'⚠ 本机缓存已满，数据暂留本页，正在写入云端…',local?'#1F4E79':'#c5221f',false);
+      bag(local?'⏳ 模板已存本机，正在写入云端…':'⚠ 本机缓存不足，正在写入云端，请勿关闭本页',local?'#1F4E79':'#c5221f',8000);
+      pqsSyncPending(false); /* 不 await：界面立即可继续操作；成功或失败都会把最终结果写回状态条 */
     }catch(e){
       var m=String((e&&e.message)||e||'未知错误');
       setState('❌ 保存失败：'+m,'#c5221f',false);
@@ -2799,7 +2815,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 193, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 194, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
