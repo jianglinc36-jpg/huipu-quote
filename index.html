@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v207</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v208</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -1684,8 +1684,8 @@ function restore(){
 /* ---------- cloud sync + workspace / employee permissions ---------- */
 /* ===== 独立 Supabase 云端（替代 WorkBuddy 平台云端；可在任意域名/永久托管下登录并实时同步）=====
    配置：把下面 SUPABASE_URL / SUPABASE_ANON 换成你自己的 Supabase 项目即可。 */
-const SUPABASE_URL = "https://viocphguqimuiobehbqg.supabase.co";
-const SUPABASE_ANON = "sb_publishable_mAgzX2kueXw2GHr-tdSJuA_SD360gRq";
+const SUPABASE_URL = "https://nrfkpzsqlpydvlnmxivc.supabase.co";
+const SUPABASE_ANON = "sb_publishable_J87sDwX7fOjJQ93_yzeQaw_8wp6nJ-7";
 let cloud = null;
 try {
   if (typeof supabase !== "undefined" && supabase.createClient && SUPABASE_URL.indexOf("YOUR-PROJECT")<0 && SUPABASE_ANON.indexOf("YOUR-ANON")<0) {
@@ -6203,13 +6203,15 @@ async function pv90SyncSys(){
         }
       }catch(e){}
       if(_tok){
-        var _r=await fetch(SUPABASE_URL+'/rest/v1/quotation_state?select=data&workspace_id=eq.'+encodeURIComponent(WS_ID),{headers:{apikey:SUPABASE_ANON,Authorization:'Bearer '+_tok},cache:'no-store'});
-        if(_r.ok){ var _j=JSON.parse(await _r.text()||'[]'); st=(_j&&_j[0]&&_j[0].data)||{}; }
+        /* v208 流量根治：本函数只需要 sys 配置 + 权威锁，用 PostgREST 字段投影只拉这两个键
+           （约 160KB），不再每轮全量拉 4MB 状态（含 143 张图片）——否则 5GB 免费流量几天就爆。 */
+        var _r=await fetch(SUPABASE_URL+'/rest/v1/quotation_state?select=data-%3Ehuipu_sys_v1,data-%3Ehuipu_tpl_lock_v1&workspace_id=eq.'+encodeURIComponent(WS_ID),{headers:{apikey:SUPABASE_ANON,Authorization:'Bearer '+_tok},cache:'no-store'});
+        if(_r.ok){ var _j=JSON.parse(await _r.text()||'[]'); st=(_j&&_j[0])||{}; }
       }
     }catch(e){}
     if(!st||!Object.keys(st).length){
-      const r=await withTimeout(cloud.database.from("quotation_state").select("data").eq("workspace_id",WS_ID).maybeSingle(),15000);
-      st=(r.data&&r.data.data)||{};
+      const r=await withTimeout(cloud.database.from("quotation_state").select("data->huipu_sys_v1,data->huipu_tpl_lock_v1").eq("workspace_id",WS_ID).maybeSingle(),15000);
+      st=(r.data&&r.data.data)||r.data||{};
     }
     const sys=st["huipu_sys_v1"]||{};
     /* v205：固定参数模板以云端权威锁为准 —— 即使员工端本机或被污染的云端模板不同，也强制校准 */
@@ -6322,7 +6324,7 @@ const _pv90Pull=pullCloud;
 pullCloud=async function(){ const r=await _pv90Pull.apply(this,arguments); try{ pv90TagCards(); pv90SyncSys(); }catch(e){} return r; };
 setTimeout(function(){ try{ pv90TagCards(); pv90SyncSys(); }catch(e){} },1500);
 setTimeout(function(){ try{ hpDbSnapTake(); }catch(e){} },1800); // v147：启动基线（拉取晚于此时会再刷新）
-setInterval(function(){ try{ pv90SyncSys(); }catch(e){} },60000);
+setInterval(function(){ try{ if(document.visibilityState!=='hidden') pv90SyncSys(); }catch(e){} },5*60*1000); /* v208：60s→5min + 后台页不拉，配合字段投影彻底压住流量 */
 window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
 /* ===== v90 系统联动注入结束 ===== */
 
@@ -6333,7 +6335,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=207', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=208', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6531,7 +6533,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 207;
+  var APP_VER = 208;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
