@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=211', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=212', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v211</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v212</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -166,6 +166,17 @@ var DB_KEY = "huipu_db_v1", DBIMG_KEY = "huipu_dbimg_v1", SYS_KEY = "huipu_sys_v
    任何其它链路（后台系统设置/功能开关/分类改名、员工端推送、自动补齐）写 SYS 时，
    都会被 tplGuardSys() 强制把 dbTemplates 恢复成锁里的权威版本；只有 saveSys(true) 显式解锁才允许改模板。 */
 var TPL_LOCK_KEY = "huipu_tpl_lock_v1";
+/* v212 资料库权威锁：只有后台「资料库」页的主动保存/删除会刷新这把锁。
+   云端 huipu_db_v1（参数+底价）一旦与锁快照不符 = 被非后台链路改动 → 后台打开时静默还原。
+   前端报价软件只读该库，推送时一律以云端原样回写，永不可能写入参数/底价。 */
+var DB_LOCK_KEY = "huipu_db_lock_v1";
+function hpStable(v){
+  if(v===null||typeof v!=="object") return JSON.stringify(v);
+  if(Array.isArray(v)) return "["+v.map(hpStable).join(",")+"]";
+  var o={},ks=Object.keys(v).sort();
+  for(var i=0;i<ks.length;i++) o[ks[i]]=v[ks[i]];
+  return JSON.stringify(o);
+}
 function tplGuardSys(sys,lock){
   if(!sys) return; lock=lock||(_stateCache&&_stateCache[TPL_LOCK_KEY]);
   if(!lock||!Array.isArray(lock.dbTemplates)||!lock.dbTemplates.length) return;
@@ -687,6 +698,23 @@ async function saveImgForModel(m,url){
 async function loadSysAndDb(){
   try{
     var st=await readState();
+    /* v212 资料库自愈：云端参数/底价若与权威锁快照不符 = 被非后台链路改动（旧版前端推送/脚本等）。
+       后台打开即静默还原为最后一次后台主动保存的权威版本，并回写云端，确保底价/参数不被篡改。 */
+    try{
+      var dlock=st[DB_LOCK_KEY];
+      if(!dlock&&st[DB_KEY]){
+        // 首次升级：当前云端库即为权威，补建锁快照（不算“改动”，静默建立）
+        var initLock={sig:hpStable(st[DB_KEY]),savedAt:new Date().toISOString(),
+                      snapshot:JSON.parse(JSON.stringify(st[DB_KEY])),
+                      note:'v212 资料库权威锁：首次建立（当前后台库为权威）'};
+        await writeStateKeys((function(){var p={};p[DB_LOCK_KEY]=initLock;return p;})());
+      }else if(dlock&&dlock.snapshot&&st[DB_KEY]&&hpStable(st[DB_KEY])!==hpStable(dlock.snapshot)){
+        var restored=JSON.parse(JSON.stringify(dlock.snapshot));
+        st[DB_KEY]=restored; // 同步替换内存副本，防止下方用旧 state 覆盖回去
+        await writeStateKeys((function(){var p={};p[DB_KEY]=restored;return p;})());
+        try{ badge('⚠ 检测到资料库参数/底价被非后台链路改动，已自动还原为后台权威版本',false,9000); }catch(_){}
+      }
+    }catch(e){ console.warn('dbGuard failed',e); }
     DB=st[DB_KEY]||{overrides:{},custom:{},specLib:[],deleted:{}};
     DB.deleted=DB.deleted||{};
     // v158：图片改为按型号独立键（huipu_dbimg_m_型号），旧键 huipu_dbimg_v1 只读回填并一次性迁移拆散
@@ -738,6 +766,14 @@ function splitDbImages(){
    ③ 成功/失败只用顶部状态条提示并自动重试，不再弹阻塞 alert。 */
 function saveDbAsync(patch,okMsg){
   var msg=okMsg||'已保存';
+  /* v212：资料库权威锁——只有后台资料库主动保存（patch 含 DB_KEY）才刷新锁快照。
+     任何写库动作成功后，云端库即成为新权威；前端/旧版/脚本的非授权改动会在后台加载时被还原。 */
+  if(patch&&patch[DB_KEY]){
+    var lock={sig:hpStable(patch[DB_KEY]),savedAt:new Date().toISOString(),
+              snapshot:JSON.parse(JSON.stringify(patch[DB_KEY])), // 权威快照，供非授权改动时自愈还原
+              note:'v212 资料库权威锁：仅后台资料库页主动保存可刷新'};
+    patch[DB_LOCK_KEY]=lock; // 与库同批写入，保证原子一致
+  }
   try{
     _stateCache=Object.assign({},_stateCache||{},patch||{});
     var bk=stateBakRead()||{st:{},at:''};
@@ -3029,7 +3065,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 211, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 212, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
