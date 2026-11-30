@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v211</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v212</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -850,6 +850,7 @@ PRODUCTS.forEach(p=>{ PROD_MAP[p.model]=p; });
 
 /* ---------- local product DB (overrides + custom models) ---------- */
 const DB_KEY="huipu_db_v1";
+const DB_LOCK_KEY="huipu_db_lock_v1"; // v212：资料库参数/底价权威锁，前端只读、原样回写
 const DBIMG_KEY="huipu_dbimg_v1"; // 兼容旧键；v200 起图片本地缓存一律走 IndexedDB，不再写 localStorage
 /* ================= v200：图片缓存迁至 IndexedDB（根治 localStorage 5MB 爆仓） =================
    根因：云端同一批 143 张产品图在 huipu_db_v1 / huipu_dbimg_v1 / huipu_dbimg_m_* 里各存一份，
@@ -2001,11 +2002,11 @@ async function _doPushCloudCore(){
     // v147：custom/overrides 改为「差分上传」——只上传本机真正改过的型号，
     // 其余型号以云端为准，后台刚保存的类别/参数不再被本机旧数据推回旧值。
     try{
+      /* v212 数据库加固：资料库参数+底价（DB_KEY）为后台专属，前端推送一律以云端原样回写。
+         彻底废除 hpMergeDbForPush 的本地差异合并——任何前端链路（改价/导入/自动同步）
+         都不可能把本机参数或底价写回云端。后台未建立该键时，前端不擅自塞入本地库。 */
       const cdb=rows&&rows.data&&rows.data[DB_KEY];
-      const ldb=payload.data&&payload.data[DB_KEY];
-      if(cdb||ldb){
-        payload.data[DB_KEY]=hpMergeDbForPush(cdb,ldb);
-      }
+      if(cdb) payload.data[DB_KEY]=cdb; else delete payload.data[DB_KEY];
       // v146：图片字典逐型号合并——后台刚上传的图不再被本机旧字典整体抹掉
       //（并集：本机新增的图照常上传；云端有而本机暂缺的图原样保留）
       const limg=payload.data[DBIMG_KEY]||{};
@@ -2024,8 +2025,10 @@ async function _doPushCloudCore(){
       // v206：权威锁键前端只读、只回写——上一版 delete 会让整行更新把云端锁抹掉，
       // 固定参数模板因此失去保护。整行 update 时必须原样保留云端锁副本。
       try{ if(rows&&rows.data&&rows.data["huipu_tpl_lock_v1"]) payload.data["huipu_tpl_lock_v1"]=rows.data["huipu_tpl_lock_v1"]; }catch(e){}
+      /* v212：资料库权威锁前端只读、原样回写，绝不能因整行 update 被抹除 */
+      try{ if(rows&&rows.data&&rows.data[DB_LOCK_KEY]) payload.data[DB_LOCK_KEY]=rows.data[DB_LOCK_KEY]; }catch(e){}
       if(rows&&rows.data&&rows.data["huipu_sys_v1"]) payload.data["huipu_sys_v1"]=rows.data["huipu_sys_v1"];
-    }catch(e){ console.warn("specCands/imgs preserve failed", e); }
+    }catch(e){ console.warn("preserve cloud keys failed", e); }
     if(rows){
       const { error } = await cloud.database.from("quotation_state").update(payload).eq("workspace_id", WS_ID);
       if(error) throw error;
@@ -6322,11 +6325,10 @@ doPushCloud = async function(){
     const merged=Object.assign({},ex,_gs); // 保留后台键（huipu_sys_v1 等），本机键覆盖
     // v143：候选池以云端为准——前端永不改写 specCands（模板候选值只由后台模板管理，
     // 本地旧池若随 payload 上传，会把云端池整体抹掉/串回旧值）
-    // v147：custom/overrides 差分上传（云端为底 + 本机真正改过的型号），防止本机旧数据推回后台改动
+    // v212 数据库加固：资料库参数+底价后台专属，前端推送一律以云端原样回写，
+    // 废除 hpMergeDbForPush 本地差异合并，任何前端改价/导入链路都无法污染云端权威库。
     try{
-      if(merged[DB_KEY]){
-        merged[DB_KEY]=hpMergeDbForPush(ex[DB_KEY], _gs[DB_KEY]);
-      }
+      if(ex[DB_KEY]) merged[DB_KEY]=ex[DB_KEY]; else delete merged[DB_KEY];
       // v146：图片字典逐型号并集——后台刚上传的图不再被本机旧字典整体抹掉
       merged[DBIMG_KEY]=Object.assign({}, ex[DBIMG_KEY]||{}, _gs[DBIMG_KEY]||{});
       // v153：huipu_sys_v1（模板/功能开关/系统设置）只由后台管理，前端只读——一律以云端为准，
@@ -6335,6 +6337,8 @@ doPushCloud = async function(){
       // v206：权威模板锁键前端只读——绝不能从整行更新里删掉，否则云端锁被抹除，
       // 固定参数模板就失去防篡改保护（员工端永不可能改它，但必须原样带回）。
       try{ if(ex["huipu_tpl_lock_v1"]) merged["huipu_tpl_lock_v1"]=ex["huipu_tpl_lock_v1"]; }catch(e){}
+      /* v212：资料库权威锁只读回写，禁止整行 update 抹除 */
+      try{ if(ex[DB_LOCK_KEY]) merged[DB_LOCK_KEY]=ex[DB_LOCK_KEY]; }catch(e){}
     }catch(e){}
     const payload={ workspace_id:WS_ID, owner_id:WS.uid, data:merged, updated_at:new Date().toISOString() };
     if(st&&st.data){ const { error }=await cloud.database.from("quotation_state").update(payload).eq("workspace_id",WS_ID); if(error) throw error; }
@@ -6365,7 +6369,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=211', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=212', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6564,7 +6568,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 211;
+  var APP_VER = 212;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
