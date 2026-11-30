@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v208</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v209</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -1661,6 +1661,9 @@ function persistAll(){
   saveJSON(SELLER_KEY,readSeller()); saveJSON(CUST_KEY,custState); saveJSON(ITEMS_KEY,items); saveJSON(CFG_KEY,readCfg());
   // terms also persist lightly
   saveJSON("huipu_terms_v1",readTerms());
+  /* v209：记录「本机有未同步修改」的时间戳。pullCloud 若发现该时间戳晚于最后一次成功推送，
+     就暂时不用云端旧数据覆盖本机（防止 8 秒的慢速推送窗口内，刚加的型号被 pull 冲掉）。 */
+  try{ localStorage.setItem("huipu_local_modified_v1", String(Date.now())); }catch(e){}
   debouncedPush();
 }
 function restore(){
@@ -2031,6 +2034,7 @@ async function _doPushCloudCore(){
       if(error) throw error;
     }
     window.__lastPushAt=new Date();
+    try{ localStorage.setItem("huipu_last_push_v1", String(Date.now())); }catch(e){} /* v209 */
     try{ hpDbSnapAfterPush(hpDbSnapDiff()); }catch(e){}
     syncBadge("已同步云端 ✓ · "+new Date().toLocaleTimeString()+"（员工端打开即更新）");
     return true;
@@ -2056,7 +2060,27 @@ async function pullCloud(){
   const { data: session } = await cloud.auth.getSession(); if(!session) return false;
   const { data, error } = await cloud.database.from("quotation_state").select("data, updated_at").eq("workspace_id", WS_ID).maybeSingle();
   if(error){ console.warn("pull failed", error); return false; }
-  if(data && data.data){ applyState(data.data, true); syncBadge("已下载云端数据"+(data.updated_at?(" · "+String(data.updated_at).slice(0,16).replace("T"," ")):"")); return true; }
+  if(data && data.data){
+    /* v209：慢速推送（~8s）窗口内若 pull 抢先读到云端旧数据，会把刚加的型号覆盖掉。
+       本机有未同步修改时，先把本机推上去，再用「合并后」的云端状态刷新，绝不回退本机改动。 */
+    let _dirtySkip=false;
+    try{
+      const lm=Number(localStorage.getItem("huipu_local_modified_v1")||0);
+      const lp=Number(localStorage.getItem("huipu_last_push_v1")||0);
+      if(lm>lp){
+        syncBadge("本机有未同步的修改，正在优先上传…");
+        /* doPushCloud 成功时内部会写 huipu_last_push_v1；失败则保留 lm>lp，下轮继续优先上传 */
+        let _ok=false; try{ _ok=await doPushCloud(); }catch(e){}
+        const lp2=Number(localStorage.getItem("huipu_last_push_v1")||0);
+        if(lp2<lm) _dirtySkip=true; // 推送仍未成功：本次绝不用云端旧数据覆盖本机
+      }
+    }catch(e){}
+    if(_dirtySkip){ syncBadge("⚠ 本机修改尚未上传成功，已保留本机数据，稍后重试"); return false; }
+    // 重新拉取一次（push 已完成），用最新云端状态刷新
+    const { data: fresh } = await cloud.database.from("quotation_state").select("data, updated_at").eq("workspace_id", WS_ID).maybeSingle();
+    applyState((fresh&&fresh.data)||data.data, true);
+    syncBadge("已下载云端数据"+((fresh&&fresh.updated_at)||data.updated_at?(" · "+String((fresh&&fresh.updated_at)||data.updated_at).slice(0,16).replace("T"," ")):"")); return true;
+  }
   return false;
 }
 /* 7天免登录：记录最后活跃时间，超 7 天未使用则强制重新登录 */
@@ -3117,7 +3141,12 @@ function renderSuggest(q){
     return `<div data-m="${p.model}"><b>${p.model}</b> <small>· ${p.category||p.brand||""}${tag}</small> <span class="pm">${pr}</span></div>`;
   }).join("");
   box.style.display="block";
-  box.querySelectorAll("div").forEach(d=> d.onclick=()=>{ addItem(d.dataset.m); $("search").value=""; box.style.display="none"; });
+  /* v209：async 的 addItem 必须 await，否则它与紧随其后的清空/隐藏不在同一流程；
+     若此刻页面因任何原因重渲，fire-and-forget 的添加会静默丢失（用户报「点了没反应」）。 */
+  box.querySelectorAll("div").forEach(d=> d.onclick=async ()=>{
+    const m=d.dataset.m; $("search").value=""; box.style.display="none";
+    try{ await addItem(m); }catch(e){ try{ if(typeof toast==='function') toast('添加失败：'+(e&&e.message||e),4000); }catch(_){} }
+  });
 }
 
 async function addItem(model){
@@ -6311,6 +6340,7 @@ doPushCloud = async function(){
     if(st&&st.data){ const { error }=await cloud.database.from("quotation_state").update(payload).eq("workspace_id",WS_ID); if(error) throw error; }
     else { const { error }=await cloud.database.from("quotation_state").insert(payload); if(error) throw error; }
     window.__lastPushAt=new Date();
+    try{ localStorage.setItem("huipu_last_push_v1", String(Date.now())); }catch(e){} /* v209 */
     try{ hpDbSnapAfterPush(hpDbSnapDiff()); }catch(e){}
     syncBadge("已同步云端 ✓ · "+new Date().toLocaleTimeString()+"（员工端打开即更新）");
     return true;
@@ -6335,16 +6365,17 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=208', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=209', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
-      // 新版 SW 接管后自动刷新一次（拿新页面），避免一直跑旧代码
+      /* v209：移除 controllerchange 强制 reload —— 该事件在「首次安装 SW」和「每次 SW 更新」
+         都会触发，常在用户正在添加型号 / 编辑报价的瞬间刷新页面，导致 addItem 这类异步动作
+         被打断，表现为「点了没反应 / 加进去又没了」。版本更新统一由 version.json 检查链路
+         （hpCheckUpdate → hpApplyUpdate：注销 SW + 清缓存 + 干净重载）负责，无需此处重复 reload。 */
       try{
         navigator.serviceWorker.addEventListener('controllerchange', function(){
-          if(window.__hpSwReloading) return;
-          window.__hpSwReloading = true;
-          setTimeout(function(){ try{ location.replace(location.origin + location.pathname + '?sw=' + Date.now()); }catch(e){} }, 200);
+          try{ window.__hpSwControllerReady = true; }catch(e){}
         });
       }catch(e){}
     });
@@ -6533,7 +6564,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 208;
+  var APP_VER = 209;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
