@@ -1,5 +1,5 @@
 {
-  "version": 214,
-  "built": "2026-12-01T02:50:00.000Z",
-  "notes": "v214 报价记录兼容 + 登录诊断：新项目 quotation_saves.summary 为 text 列（旧项目是 jsonb），前端/后台统一加 JSON 字符串解析，导入的历史报价单客户名/金额/类型/归档均可正常显示；登录失败改为显示真实原因（邮箱未确认/账号密码错误），并明确账号由管理员统一发放、手机号短信通道暂不可用。"
+  "version": 215,
+  "built": "2026-12-01T03:00:00.000Z",
+  "notes": "v215 登录全链路加固：loadWorkspace 两处成员查询由 maybeSingle 改为 limit(1) 取首条，杜绝重复成员行导致「登录成功却被判未授权」复发；含 v214 的 quotation_saves.summary(text) 兼容解析与登录错误真实化提示。"
 }
