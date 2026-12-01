@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=222', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=223', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v222</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v223</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -2662,6 +2662,10 @@ async function pqsDbPull(m){
      pqsInitProducts 用旧 _pqsProducts 覆盖表单（型号/价格读成旧值）。 */
   try{
     var lead=(Array.isArray(next.products)&&next.products[0])?next.products[0]:s;
+    /* v223：单产品时以顶层为权威对齐，避免脏快照 products[0] 型号串号 */
+    if(Array.isArray(next.products)&&next.products.length===1){
+      PQS_PROD_FORM_KEYS.forEach(function(k){ if(next[k]!==undefined) lead[k]=next[k]; });
+    }
     PQS_PROD_FORM_KEYS.forEach(function(k){ if(lead[k]!==undefined) pqsSet(k,lead[k]); });
     var _pi=$('pq_picture'); if(_pi&&lead.picture!==undefined) _pi.value=lead.picture||'';
     var _pi2=$('pq_picture2'); if(_pi2&&lead.picture2!==undefined) _pi2.value=lead.picture2||'';
@@ -2740,6 +2744,13 @@ function pqsCollectTemplate(){
   (Array.isArray(_pqsProducts)?_pqsProducts:[]).forEach(function(pp){
     if(pp && !String(pp.hsCode||'').trim()) pp.hsCode=o.hsCode;
   });
+  /* v223：单产品模式下，products[0] 必须与顶层表单字段严格一致。
+     历史 bug：切换型号/调取后只改了顶层字段，products[0] 残留旧型号（如 SG-02A 版本里
+     products[0] 却是 SG-02B/¥68），保存后前后端都优先读 products[0] → 型号张冠李戴。
+     单产品时以顶层为权威反向覆盖 products[0]，彻底根治；多产品（型号跟随）模式不动。 */
+  if(Array.isArray(_pqsProducts) && _pqsProducts.length===1){
+    PQS_PROD_FORM_KEYS.forEach(function(k){ if(o[k]!==undefined) _pqsProducts[0][k]=o[k]; });
+  }
   o.products=_pqsProducts;
   var _sd=pqsDedupeSpec(o.features||'',false);
   if(_sd.dup){ o.features=_sd.text; var _fe=$("pq_features"); if(_fe) _fe.value=_sd.text; }
@@ -2926,6 +2937,10 @@ function pqsProdMove(i,dir){
 }
 function pqsInitProducts(p){
   _pqsProducts=Array.isArray(p.products)?p.products.filter(Boolean).map(function(o){ return Object.assign({},o); }):[];
+  /* v223：单产品版本以顶层字段为权威对齐 products[0]（兼容历史脏快照型号串号） */
+  if(_pqsProducts.length===1){
+    PQS_PROD_FORM_KEYS.forEach(function(k){ if(p[k]!==undefined) _pqsProducts[0][k]=p[k]; });
+  }
   _pqsProdIdx=0;
   if(!_pqsProducts.length){
     var o={}; PQS_PROD_FORM_KEYS.forEach(function(k){ if(p[k]!==undefined) o[k]=p[k]; });
@@ -3184,7 +3199,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 222, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 223, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
