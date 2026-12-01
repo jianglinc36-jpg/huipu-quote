@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v213</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v214</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -723,7 +723,7 @@
       <div class="actions">
         <button type="button" class="btn" id="emailPwdLogin">密码登录</button>
       </div>
-      <p class="hint" style="margin-top:8px">账号和密码由管理员统一发放；如无账号，请联系管理员开通。</p>
+      <p class="hint" style="margin-top:8px">账号和密码由管理员统一发放（邮箱 + 密码），<b>无需自行注册</b>；如无账号或忘记密码，请联系管理员重置。手机号短信通道暂不可用。</p>
     </div>
     <div class="err" id="loginErr"></div>
     <button type="button" class="link" id="loginClose">关闭</button>
@@ -2346,7 +2346,11 @@ function wireLogin(){
   if(emailPwdLogin) emailPwdLogin.onclick=async function(){
     const email=document.getElementById("email").value.trim(); const pwd=document.getElementById("emailPwd").value;
     const r=await cloud.auth.signInWithPassword({ email:email, password:pwd });
-    if(r.error){ document.getElementById("emailErr").textContent="账号或密码错误"; return; }
+    if(r.error){
+      var _m=(r.error.message||"")+" "+(r.error.code||"");
+      var _t=/email_not_confirmed|Email not confirmed/i.test(_m) ? "该账号邮箱尚未确认，请联系管理员开通后再登录" : (/invalid_credentials|Invalid login/i.test(_m) ? "账号或密码错误（请确认账号已由管理员开通，并使用管理员发放的密码）" : ("登录失败："+(r.error.message||"请稍后重试")));
+      document.getElementById("emailErr").textContent=_t; return;
+    }
     onAuthOK();
   };
   const wechatBtn=document.getElementById("wechatLogin");
@@ -5662,7 +5666,7 @@ async function fetchAllSummaries(){
   if(!WS.isOwner){ if(!WS.uid) return []; q=q.eq("user_id",WS.uid); }
   var r=await withTimeout(q.order("created_at",{ascending:false}).limit(500), 15000);
   if(r.error) throw r.error;
-  return (r.data||[]).map(function(x){ var s=x.summary||{}; return { id:x.id, user_id:x.user_id, user_name:x.user_name, title:x.title, created_at:x.created_at, type:s.type||kindOf(x.title), customer:s.customer||"", items:s.items||0, qty:s.qty||0, amount:s.amount||0, currency:s.currency||"CNY", status:s.status||"active", products:s.products||[] }; });
+  return (r.data||[]).map(function(x){ var s=x.summary||{}; if(typeof s==="string"){ try{ s=JSON.parse(s); }catch(e){ s={}; } } return { id:x.id, user_id:x.user_id, user_name:x.user_name, title:x.title, created_at:x.created_at, type:s.type||kindOf(x.title), customer:s.customer||"", items:s.items||0, qty:s.qty||0, amount:s.amount||0, currency:s.currency||"CNY", status:s.status||"active", products:s.products||[] }; });
 }
 async function copySave(id){
   if(!await requireLogin()) return;
@@ -5682,7 +5686,7 @@ async function exportSave(id){
 async function archiveSave(id, status){
   try{
     var r=await withTimeout(cloud.database.from("quotation_saves").select("summary").eq("id",id).maybeSingle(), 15000);
-    var s=(r.data&&r.data.summary)||{}; s.status=status;
+    var s=(r.data&&r.data.summary)||{}; if(typeof s==="string"){ try{ s=JSON.parse(s); }catch(e){ s={}; } } s.status=status;
     var u=await cloud.database.from("quotation_saves").update({summary:s}).eq("id",id);
     if(u.error) throw u.error;
     loadSaves("savesList", true);
@@ -6372,7 +6376,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=213', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=214', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6571,7 +6575,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 213;
+  var APP_VER = 214;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
