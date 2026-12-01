@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=223', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=224', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v223</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v224</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -740,6 +740,22 @@ async function _writeStateCore(patch){
 // v158：保存/删除单张图片 = 只写该型号一个键
 async function saveImgForModel(m,url){
   var p2={}; p2[IMG_PFX+m]=(url||null);
+  /* v224：后台资料库换图 → 同步 PQS 该型号版本快照的图片（顶层 + products[n]）。
+     根因：前端 PQS 渲染优先读版本快照 picture（v198/v201），只有快照无图才回退资料库图。
+     旧逻辑只写图片独立键，快照里残留的旧图永远盖住新资料库图 → 用户以为「改图没生效」。
+     同步后刷新 _savedAt，员工端 15 秒内自动重拉并替换缓存里的旧图。 */
+  try{
+    var _pqs=SYS&&SYS.settings&&SYS.settings.pqs;
+    var _arr=Array.isArray(_pqs&&_pqs.pqsDb)?_pqs.pqsDb:[];
+    var _hit=null;
+    _arr.forEach(function(v){ if(v&&String(v.model||'').trim()===String(m).trim()) _hit=v; });
+    if(_hit&&_hit.snap){
+      _hit.snap.picture=url||'';
+      if(Array.isArray(_hit.snap.products)) _hit.snap.products.forEach(function(pp){ if(pp) pp.picture=url||''; });
+      _pqs._savedAt=new Date().toISOString();
+      p2[SYS_KEY]=SYS;
+    }
+  }catch(e){ console.warn('pqs img sync skipped',e); }
   await writeStateKeys(p2);
 }
 async function loadSysAndDb(){
@@ -3199,7 +3215,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 223, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 224, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
