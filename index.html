@@ -404,6 +404,14 @@
 
 <!-- ============ XLSX writer (inlined) ============ -->
 <script>
+/* v220：云端 created_at 存的是 UTC，统一按北京时间(UTC+8)显示，
+   否则刚导出的记录会显示成 8 小时前，被误认为「后台没有记录」 */
+window.hpFmtDT=function(s){
+  if(!s) return "";
+  var t=Date.parse(s);
+  if(isNaN(t)) return String(s).slice(0,16).replace("T"," ");
+  return new Date(t+8*3600000).toISOString().slice(0,16).replace("T"," ");
+};
 /* quote_xlsx.js — minimal dependency-free .xlsx writer (stored ZIP, Excel-compatible)
  * Works in both browser (returns Uint8Array / Blob) and Node (writes file).
  * sheet = {
@@ -2495,7 +2503,7 @@ async function loadSaves(boxId, force){
   try{
   box.innerHTML = data.map(function(r){
     const who=escHtml(r.user_name||String(r.user_id||"").slice(0,8));
-    const when=escHtml(String(r.created_at||"").slice(0,16).replace("T"," "));
+    const when=escHtml(hpFmtDT(r.created_at));
     const kind=kindOf(r.title);
     const hint = kind==="db" ? "员工提交的资料库参数/图片/价格更新"+(WS.isOwner?"，点「合并到资料库」全组生效":"，等待管理员合并")
                : kind==="pi" ? "标准 PI（Proforma Invoice）存档"
@@ -5788,7 +5796,7 @@ async function loadSaves(boxId, force){
   var groupByCust=(boxId==="savesList")&&(document.getElementById("qGroup")&&document.getElementById("qGroup").checked);
   function rowHTML(r){
     var who=escHtml(r.user_name||String(r.user_id||"").slice(0,8));
-    var when=escHtml(String(r.created_at||"").slice(0,16).replace("T"," "));
+    var when=escHtml(hpFmtDT(r.created_at));
     var kind=r.type;
     var hint=kind==="db"?"员工提交的资料库更新":kind==="pi"?"PI 存档":kind==="pdf"?"PDF 原件存档":"报价单"+(isLoadedSave(r.id)?" · 当前编辑中":"");
     var cust=r.customer?'<div class="hint" style="margin:1px 0 0">👤 '+escHtml(r.customer)+'</div>':'';
@@ -6440,7 +6448,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=219', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=220', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6639,7 +6647,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 219;
+  var APP_VER = 220;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
