@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=220', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=221', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v220</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v221</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -1059,6 +1059,7 @@ async function renderDash(M){
 
 /* ---------- 报价记录 ---------- */
 var _quoteFilter="";
+var _quoteSel={};  // v221：批量勾选集（原缺失声明，勾选/全选/批量删除均抛 _quoteSel is not defined）
 var _savesAll=null; // v132b：报价记录缓存，搜索时只重绘表格不动工具栏
 async function renderQuotes(M){
   var rows; try{ rows=await fetchSaves(); }catch(e){ hpLoadError(M,e,"quotes","报价记录"); return; }
@@ -1104,6 +1105,8 @@ function renderQuotesTable(){
   if(_quoteFilter) rows=rows.filter(function(r){ return (sumOf(r).customer||"").indexOf(_quoteFilter)>=0 || (r.title||"").indexOf(_quoteFilter)>=0; });
   var M=wrap;
   var h='<div class="tblwrap"><table><thead><tr><th style="width:30px"><input type="checkbox" id="qSelAll" title="全选"></th><th>时间</th><th>成员</th><th class="l">标题</th><th class="l">客户</th><th>类型</th><th>项数</th><th>数量</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  // v221：筛掉不可见的记录，防止搜索后批量删除误伤未显示的勾选
+  if(_quoteFilter){ var vis={}; rows.forEach(function(r){ vis[r.id]=1; }); Object.keys(_quoteSel).forEach(function(id){ if(!vis[id]) delete _quoteSel[id]; }); }
   rows.forEach(function(r){
     var s=sumOf(r);
     var st=s.status==="archived"?'<span class="badge gray">已归档</span>':(s.status==="deleted"?'<span class="badge warn">已删除</span>':'<span class="badge">跟进中</span>');
@@ -3138,7 +3141,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 220, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 221, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
