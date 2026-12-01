@@ -1867,7 +1867,13 @@ async function mergeCloudDb(){
   try{
     /* v200：先从 IndexedDB 取回本机图片缓存，绝不再读 localStorage 图片键 */
     try{ var _idbImgs=await hpIdbAll(); HP_IMG_CACHE=Object.assign({},HP_IMG_CACHE||{},_idbImgs||{}); }catch(e){}
-    const { data: st } = await cloud.database.from("quotation_state").select("data, updated_at").eq("workspace_id", WS_ID).maybeSingle();
+    /* v216：整行 data 约 2.5MB（144 张产品图），弱网下可能几十秒甚至挂死。
+       加 20 秒硬超时，超时按“暂未同步”处理，绝不让登录流程卡住。 */
+    const _stRes = await withTimeout(
+      cloud.database.from("quotation_state").select("data, updated_at").eq("workspace_id", WS_ID).maybeSingle(),
+      20000
+    ).catch(function(){ return { data:null }; });
+    const st = _stRes && _stRes.data;
     if(st && st.data && st.data[DB_KEY]){
       const cdb=st.data[DB_KEY]||{};
       // v134：云端资料库是唯一权威——custom/overrides 一律整体替换。
@@ -2373,7 +2379,10 @@ async function onAuthOK(phoneArg){
   if(_pendingJoin){ await claimInvite(_pendingJoin); _pendingJoin=null; }
   await claimByPhone(phoneArg);
   await loadWorkspace();
-  await pullCloud();
+  /* v216：先把界面放出来（登录成功即刻可用），资料库/清单在后台继续拉，
+     避免整行数据（约 2.5MB）在弱网下把「登录」卡住几十秒。 */
+  renderAccount(); renderPerms(); renderLock();
+  try{ await pullCloud(); }catch(e){ console.warn("pullCloud after login failed", e); }
   renderAccount(); renderPerms(); renderLock();
 }
 
@@ -6328,30 +6337,32 @@ doPushCloud = async function(){
   if(!can("edit")){ syncBadge("只读权限，本机修改不会上传"); return; }
   if(!WS.isOwner){ debouncedLive(); return; } // 员工独立清单：修改实时同步自己的云端存档，不覆盖管理员工作区
   try{
-    const st=await cloud.database.from("quotation_state").select("workspace_id,data").eq("workspace_id",WS_ID).maybeSingle();
-    const ex=(st&&st.data&&st.data.data)||{};
+    /* v216：增量推送 —— 只上传本机真正管理的几个键（客户/清单/设置/条款），
+       不再把整行 2.5MB（含 144 张产品图）重传一次。
+       产品图已改为后台按型号独立键维护（huipu_dbimg_m_*），前端不再写图片大字典，
+       否则每推一次就把 1.9MB 重复图档重新灌回云端（这是之前行体积暴涨的根源）。 */
     const _gs=gatherState();
-    const merged=Object.assign({},ex,_gs); // 保留后台键（huipu_sys_v1 等），本机键覆盖
-    // v143：候选池以云端为准——前端永不改写 specCands（模板候选值只由后台模板管理，
-    // 本地旧池若随 payload 上传，会把云端池整体抹掉/串回旧值）
-    // v212 数据库加固：资料库参数+底价后台专属，前端推送一律以云端原样回写，
-    // 废除 hpMergeDbForPush 本地差异合并，任何前端改价/导入链路都无法污染云端权威库。
+    const patch={};
+    [CUST_KEY,ITEMS_KEY,CFG_KEY,"huipu_terms_v1"].forEach(function(k){ if(_gs[k]!==undefined) patch[k]=_gs[k]; });
+    let _ok=false;
     try{
-      if(ex[DB_KEY]) merged[DB_KEY]=ex[DB_KEY]; else delete merged[DB_KEY];
-      // v146：图片字典逐型号并集——后台刚上传的图不再被本机旧字典整体抹掉
-      merged[DBIMG_KEY]=Object.assign({}, ex[DBIMG_KEY]||{}, _gs[DBIMG_KEY]||{});
-      // v153：huipu_sys_v1（模板/功能开关/系统设置）只由后台管理，前端只读——一律以云端为准，
-      // 防止本机旧 sys（缺 dbTemplates）把后台模板整体抹掉
-      if(ex["huipu_sys_v1"]) merged["huipu_sys_v1"]=ex["huipu_sys_v1"];
-      // v206：权威模板锁键前端只读——绝不能从整行更新里删掉，否则云端锁被抹除，
-      // 固定参数模板就失去防篡改保护（员工端永不可能改它，但必须原样带回）。
-      try{ if(ex["huipu_tpl_lock_v1"]) merged["huipu_tpl_lock_v1"]=ex["huipu_tpl_lock_v1"]; }catch(e){}
-      /* v212：资料库权威锁只读回写，禁止整行 update 抹除 */
-      try{ if(ex[DB_LOCK_KEY]) merged[DB_LOCK_KEY]=ex[DB_LOCK_KEY]; }catch(e){}
-    }catch(e){}
-    const payload={ workspace_id:WS_ID, owner_id:WS.uid, data:merged, updated_at:new Date().toISOString() };
-    if(st&&st.data){ const { error }=await cloud.database.from("quotation_state").update(payload).eq("workspace_id",WS_ID); if(error) throw error; }
-    else { const { error }=await cloud.database.from("quotation_state").insert(payload); if(error) throw error; }
+      const _r=await fetch(SUPABASE_URL+'/rest/v1/rpc/hp_patch_state',{
+        method:'POST',
+        headers:{apikey:SUPABASE_ANON,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
+        body:JSON.stringify({patch:patch}), cache:'no-store'
+      });
+      if(_r.ok) _ok=true; else console.warn('push rpc failed', _r.status, (await _r.text()).slice(0,120));
+    }catch(e){ console.warn('push rpc error', e); }
+    if(!_ok){
+      // 回退：整行写（极少触发，网络/权限异常时）
+      const st=await cloud.database.from("quotation_state").select("workspace_id,data").eq("workspace_id",WS_ID).maybeSingle();
+      const ex=(st&&st.data&&st.data.data)||{};
+      const merged=Object.assign({},ex,_gs);
+      delete merged[DBIMG_KEY];
+      const payload={ workspace_id:WS_ID, owner_id:WS.uid, data:merged, updated_at:new Date().toISOString() };
+      if(st&&st.data){ const { error }=await cloud.database.from("quotation_state").update(payload).eq("workspace_id",WS_ID); if(error) throw error; }
+      else { const { error }=await cloud.database.from("quotation_state").insert(payload); if(error) throw error; }
+    }
     window.__lastPushAt=new Date();
     try{ localStorage.setItem("huipu_last_push_v1", String(Date.now())); }catch(e){} /* v209 */
     try{ hpDbSnapAfterPush(hpDbSnapDiff()); }catch(e){}
@@ -6378,7 +6389,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=215', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=216', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6577,7 +6588,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 215;
+  var APP_VER = 216;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
