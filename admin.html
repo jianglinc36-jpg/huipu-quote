@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=215', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=216', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v215</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v216</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -316,6 +316,25 @@ function hpRestGetState(ms){
       if(!r.ok) throw new Error('HTTP '+r.status+' '+t.slice(0,120));
       var j=JSON.parse(t||'[]');
       return (j&&j[0]&&j[0].data)||{};
+    });
+  }).finally(function(){ if(tm) clearTimeout(tm); });
+}
+/* v216：增量写 —— 只把本次真正改动的键发给云端（通常 50~350KB），
+   不再把整行 2.5MB（含 144 张产品图）整包重传。这是「保存模板/应用模板超时失败」的根治。 */
+function hpRestPatchState(patch,ms){
+  var tok=hpRestTok();
+  if(!tok) return Promise.reject(new Error('本地登录凭证缺失，请重新登录后台'));
+  var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+  var tm=ctl?setTimeout(function(){ try{ ctl.abort(); }catch(e){} },ms||30000):null;
+  return fetch(SUPABASE_URL+'/rest/v1/rpc/hp_patch_state',{
+    method:'POST',
+    headers:{apikey:SUPABASE_ANON,Authorization:'Bearer '+tok,'Content-Type':'application/json'},
+    body:JSON.stringify({patch:patch||{}}),
+    cache:'no-store', signal:ctl?ctl.signal:undefined
+  }).then(function(r){
+    return r.text().then(function(t){
+      if(!r.ok) throw new Error('HTTP '+r.status+' '+t.slice(0,140));
+      return true;
     });
   }).finally(function(){ if(tm) clearTimeout(tm); });
 }
@@ -672,6 +691,21 @@ async function _writeStateCore(patch){
         }
       }catch(e){}
       /* v184：优先直连 PostgREST（自带 AbortController 超时），绕开 supabase-js 会话刷新挂起 */
+      try{
+        /* v216：只传本次改动的键（增量写）。DB_KEY 里若缺 specCands（saveDb 有意不带），
+           先从云端缓存补回，避免整键替换时把候选池抹掉。 */
+        var p2={};
+        Object.keys(patch).forEach(function(k){ p2[k]=patch[k]; });
+        try{
+          if(p2[DB_KEY]&&p2[DB_KEY].specCands===undefined&&_stateCache&&_stateCache[DB_KEY]){
+            p2[DB_KEY]=Object.assign({},p2[DB_KEY],{specCands:_stateCache[DB_KEY].specCands||[]});
+          }
+        }catch(e){}
+        await hpRestPatchState(p2,30000);
+        var mergedRpc=Object.assign({},_stateCache);
+        Object.keys(p2).forEach(function(k){ if(p2[k]===null){ delete mergedRpc[k]; } else { mergedRpc[k]=p2[k]; } });
+        _stateCache=mergedRpc; lastErr=null; break;
+      }catch(e){ lastErr=e; }
       try{
         await hpRestWriteState(merged,45000);
         _stateCache=merged; lastErr=null; break;
@@ -3070,7 +3104,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 215, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 216, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
