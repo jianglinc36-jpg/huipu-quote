@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=212', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=213', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v212</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v213</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -575,8 +575,11 @@ async function onAuthOK(phone){
   var ok=isOwnerUser();
   if(!ok){
     try{
-      var m=await withTimeout(cloud.database.from("quotation_members").select("role,status").eq("workspace_id",WS_ID).eq("user_id",uid).maybeSingle(),15000);
-      if(m.data&&m.data.status==="active"&&m.data.role==="owner") ok=true;
+      // v213：用 limit(1) 取代 maybeSingle——历史重复成员行会让 maybeSingle 抛 "multiple rows"，
+      // 被 catch 吞掉后误判「非管理员」，导致明明是 owner 却进不去后台。取第一条即可。
+      var m=await withTimeout(cloud.database.from("quotation_members").select("role,status").eq("workspace_id",WS_ID).eq("user_id",uid).limit(1),15000);
+      var mrow=(m.data&&m.data[0])||null;
+      if(mrow&&mrow.status==="active"&&mrow.role==="owner") ok=true;
     }catch(e){}
   }
   if(!ok){ $("phoneErr").textContent=$("emailErr").textContent="此账号不是管理员，无法进入后台。"; return; }
@@ -3065,7 +3068,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 212, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 213, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
