@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=221', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=222', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v221</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v222</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -1193,7 +1193,50 @@ async function viewQuote(id){
     var r=await withTimeout(cloud.database.from("quotation_saves").select("title,data,created_at,user_name,summary").eq("id",id).maybeSingle(),20000);
     if(!r.data){ $("modalBox").innerHTML='<h3>记录不存在</h3>'; return; }
     var d=r.data.data||{}; var items=d.huipu_items_v1||[]; var s=hpParseSummary(r.data.summary);
-    var h='<h3>'+esc(r.data.title||"")+' <span class="hint">'+fmtDT(r.data.created_at)+' · '+esc(r.data.user_name||"")+'</span></h3>';
+    var _title=String(r.data.title||""), _meta='<span class="hint">'+fmtDT(r.data.created_at)+' · '+esc(r.data.user_name||"")+'</span>';
+    /* v222：PDF 原件存档里没有 huipu_items_v1 明细，套报价单表格必然空白 —— 改为直接预览 PDF 本体 */
+    if(d.__pdf || d.pdf){
+      var b64=String(d.pdf||"");
+      var h='<h3>'+esc(_title)+' '+_meta+'</h3>'
+        +'<div class="bar"><span class="hint">PDF 原件存档'+(d.kind==="pi"?"（PI）":"")+' · '+(d.buyer?("客户："+esc(d.buyer)+" · "):"")+'文件：'+esc(d.filename||_title)+'</span>'
+        +'<span style="flex:1"></span><button class="btn ghost sm" id="vqDown">下载 PDF</button> <button class="btn ghost sm" id="vqOpen">新窗打开</button> <button class="btn ghost sm" id="vqClose">关闭</button></div>';
+      if(b64){ h+='<div class="hint" style="margin:10px 0">文件大小约 '+Math.round(b64.length*0.75/1024)+' KB，下方为 PDF 原件预览。</div>'
+        +'<div id="vqPdfBox" style="width:100%;height:58vh;border:1px solid #d5dde5;border-radius:8px;overflow:hidden;background:#fff"><iframe style="width:100%;height:100%;border:0" src="about:blank"></iframe></div>'; }
+      else { h+='<div class="err" style="margin:12px 0">该记录未包含 PDF 内容（旧版本存档）。</div>'; }
+      $("modalBox").innerHTML=h;
+      var _pdfUrl=null;
+      $("vqClose").onclick=function(){ try{ if(_pdfUrl) URL.revokeObjectURL(_pdfUrl); }catch(e){} closeModal(); };
+      if(b64){
+        try{
+          var bin=atob(b64), arr=new Uint8Array(bin.length);
+          for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+          var blob=new Blob([arr],{type:"application/pdf"});
+          _pdfUrl=URL.createObjectURL(blob);
+          var fr=$("vqPdfBox").querySelector("iframe"); if(fr) fr.src=_pdfUrl;
+          $("vqOpen").onclick=function(){ window.open(_pdfUrl,"_blank"); };
+          $("vqDown").onclick=function(){ var a=document.createElement("a"); a.href=_pdfUrl; a.download=d.filename||(_title.replace("[PDF] ","")+".pdf"); a.click(); };
+        }catch(e){ $("vqPdfBox").innerHTML='<div class="err" style="padding:20px">PDF 解码失败：'+esc(e.message||e)+'</div>'; }
+      }
+      return;
+    }
+    /* v222：PI 存档同样没有 huipu_items_v1，按其专属字段渲染，避免空表 */
+    if(d.__pi || _title.indexOf("[PI]")===0){
+      var pitems=d.items||[];
+      var h='<h3>'+esc(_title)+' '+_meta+'</h3>'
+        +'<div class="bar"><span class="hint">发票号：'+esc(d.invoice_no||"—")+' · 客户：'+esc(d.buyer_company||"—")+' · 合计 USD '+(d.total_usd||0)+'</span>'
+        +'<span style="flex:1"></span><button class="btn ghost sm" id="vqClose">关闭</button></div>'
+        +'<div class="hint" style="margin:8px 0">付款方式：'+esc(d.payment_method||"—")+' · 装运：'+esc(d.shipped_by||"—")+' · 备注：'+esc(d.remark||"—")+'</div>'
+        +'<div class="tblwrap" style="max-height:50vh"><table><thead><tr><th>#</th><th class="l">型号</th><th class="l">描述</th><th>数量</th><th>单价</th><th>金额</th></tr></thead><tbody>';
+      var ptot=0;
+      pitems.forEach(function(it,i){ var amt=(Number(it.qty)||0)*(Number(it.price)||0); ptot+=amt;
+        h+='<tr><td>'+(i+1)+'</td><td class="l"><b>'+esc(it.model||"")+'</b></td><td class="l">'+esc(it.desc||"")+'</td><td>'+(it.qty||0)+'</td><td>'+(it.price||0)+'</td><td>'+amt.toFixed(2)+'</td></tr>';
+      });
+      h+='<tr><td colspan="5" style="text-align:right"><b>合计</b></td><td><b>'+ptot.toFixed(2)+'</b></td></tr></tbody></table></div>';
+      $("modalBox").innerHTML=h;
+      $("vqClose").onclick=closeModal;
+      return;
+    }
+    var h=_title?'<h3>'+esc(_title)+' '+_meta+'</h3>':'<h3>报价单详情 '+_meta+'</h3>';
     h+='<div class="bar"><span class="hint">客户：'+esc(s.customer||"—")+' · 金额：'+money(s.amount)+' '+esc(s.currency||"")+'</span>'
       +'<span style="flex:1"></span><button class="btn ghost sm" id="vqJson">导出JSON</button><button class="btn ghost sm" id="vqClose">关闭</button></div>';
     h+='<div class="tblwrap" style="max-height:52vh"><table><thead><tr><th>#</th><th>图</th><th class="l">规格参数</th><th class="l">包装</th><th>型号</th><th>数量</th><th>单价</th><th>金额</th></tr></thead><tbody>';
@@ -3141,7 +3184,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 221, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 222, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
