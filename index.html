@@ -1084,6 +1084,11 @@ function renderSpecLib(){
 
 const $ = id => document.getElementById(id);
 const SELLER_KEY="huipu_seller_v1", CUST_KEY="huipu_customer_v1", ITEMS_KEY="huipu_items_v1", CFG_KEY="huipu_cfg_v1";
+/* v218 参数冻结：用户要求「调取出来的报价必须和下载的板块一样，不能有任何变动」。
+   调取云端报价记录 / 导入本单 JSON 的条目会打 _specLock；所有自动规范化
+   （重排 / ensureV2 / 去重 / v204 裁剪 / 候选收敛 / 模板与资料库同步）一律跳过。
+   新建条目不带标记，走原有流程。 */
+function specLocked(it){ return !!(it && it._specLock); }
 
 /* ---------- quotation languages ---------- */
 const LANGS = {
@@ -1830,16 +1835,29 @@ function applyState(state, withDb){
   // 导致「编辑 / 生成PI」载入云端记录后工作台始终为空（用户看到空预览、无法修改）。
   // 此处把刚写入 localStorage 的清单取回内存，使载入真正生效。
   try{ const arr2=loadJSON(ITEMS_KEY,null); items=Array.isArray(arr2)?arr2.filter(Boolean):[]; }catch(e){ items=[]; }
+  /* v218 参数冻结：调取云端报价记录 / 导入本单 JSON 时，条目 specRows 与原始记录
+     （下载的板块 / PDF）保持完全一致；已带标记的条目在云端恢复时同样保持冻结。 */
+  const _quoteLoad = !withDb && Array.isArray(state[ITEMS_KEY]) && state[ITEMS_KEY].length > 0;
+  if(Array.isArray(items) && (_quoteLoad || items.some(function(x){ return x && x._specLock; }))){
+    items.forEach(function(it){
+      if(!it || typeof it!=="object") return;
+      if(!Array.isArray(it.specRows) || !it.specRows.length){ try{ ensureV2(it); }catch(e){} }
+      it._specLock = 1;
+      try{ it._lockRows = JSON.stringify(it.specRows||[]); }catch(e){}
+      try{ if(Array.isArray(it.specRows)) it.spec = rowsToText(it.specRows); }catch(e){}
+    });
+    try{ saveJSON(ITEMS_KEY, items); }catch(e){}
+  }
   // 规格列顺序规范：载入的旧条目也把 Voltage 行移到 Power 前面
   try{
     let ch=false;
-    items.forEach(it=>{ if(Array.isArray(it.specRows)){ const before=JSON.stringify(it.specRows); it.specRows=specOrderVoltageFirst(it.specRows); if(JSON.stringify(it.specRows)!==before) ch=true; it.spec=rowsToText(it.specRows); } });
+    items.forEach(it=>{ if(specLocked(it)) return; if(Array.isArray(it.specRows)){ const before=JSON.stringify(it.specRows); it.specRows=specOrderVoltageFirst(it.specRows); if(JSON.stringify(it.specRows)!==before) ch=true; it.spec=rowsToText(it.specRows); } });
     if(ch) saveJSON(ITEMS_KEY, items);
   }catch(e){}
   // 关键修复（数据保留）：历史记录/草稿在修复时只保留了 spec 文本、删除了 specRows，
   // 而规格列、导出、PI 全部依赖 specRows 渲染。若载入后不重建，参数列会整列空白（即用户反馈的「数据保留问题」）。
   // ensureV2 从 spec 文本自动重建 specRows（并分离包装行、智能去重、补全默认值），让参数正确显示。
-  if(Array.isArray(items)) items.forEach(it=>{ if(it && typeof it==="object"){ try{ ensureV2(it); }catch(e){} }
+  if(Array.isArray(items)) items.forEach(it=>{ if(specLocked(it)) return; if(it && typeof it==="object"){ try{ ensureV2(it); }catch(e){} }
     // v129：载入后同义参数行去重（挂壁功能/壁挂功能 等合并为一条）+ 规范顺序
     try{
       if(Array.isArray(it.specRows)){
@@ -1854,7 +1872,7 @@ function applyState(state, withDb){
   // 结构化字段的值优先保留条目当前值（含用户手改），缺失才从资料库补；幂等，裁剪后推回云端。
   try{
     let _trimCh=false;
-    items.forEach(it=>{ if(it && hpTrimSpecStructured(it)) _trimCh=true; });
+    items.forEach(it=>{ if(specLocked(it)) return; if(it && hpTrimSpecStructured(it)) _trimCh=true; });
     if(_trimCh){ try{ saveJSON(ITEMS_KEY, items); }catch(e){} try{ debouncedPush(); }catch(e){} }
   }catch(e){}
   // v131/v134：后台资料库更新 → 前端自动同步（提取为 autoSyncItemsFromDb，mergeCloudDb 也调用）
@@ -3013,6 +3031,7 @@ function dedupePackLines(lines){
       非包装参数两列都有时只留规格列、包装区重复行丢弃。 */
 function dedupeItemSmart(it){
   if(!it) return it;
+  if(specLocked(it)) return it;   /* v218：冻结条目不做智能去重 */
   if(Array.isArray(it.specRows)){
     it.specRows=dedupeSpecRows(it.specRows);
     const specSeen=new Set();
@@ -3116,6 +3135,8 @@ function textToRows(text){
   return String(text||"").split("\n").map(l=>l.trim()).filter(Boolean).map(parseLineKV);
 }
 function ensureV2(it){
+  /* v218：冻结条目已有参数行时完全不碰 */
+  if(specLocked(it) && Array.isArray(it.specRows) && it.specRows.length) return it;
   if(!it.desc || it.desc===it.model){
     const p = it.model? effProduct(it.model) : null;
     it.desc = p? prodName(p) : (it.desc || it.model || "");
@@ -3213,6 +3234,7 @@ async function addItem(model){
 // v134：候选串净化——参数值若为「多候选拼接串」（整串每一段都在该参数的候选池中）只保留第一个候选；
 // 并清理尾部脏标点（，、;；）。这是模板多候选时代遗留污染的最后防线。
 function scrubSpecValues(it){
+  if(specLocked(it)) return false;   /* v218：冻结条目不做候选收敛 */
   if(!it||!Array.isArray(it.specRows)) return false;
   let ch=false;
   it.specRows.forEach(r=>{
@@ -3237,6 +3259,8 @@ function scrubSpecValues(it){
 }
 function refreshItemFromDb(it, force){
   if(!it||!it.model) return false;
+  /* v218：自动同步一律跳过冻结条目；用户显式点「↻ 后台参数 / ⇩ 全部同步」(force=true) 主动解锁 */
+  if(specLocked(it)){ if(!force) return false; delete it._specLock; }
   /* v203：自动同步必须尊重手动修改 —— 当前参数行与后台基线不一致，说明用户改过，
      绝不能被 60 秒轮询 / 修改单品报价后触发的同步抹掉（旧版会重建并把两型号刷成同一套资料库值）。
      只有显式点「↻ 后台参数」/「⇩ 全部同步后台参数」传 force=true 时才允许覆盖。 */
@@ -3269,6 +3293,7 @@ function autoSyncItemsFromDb(){
   let auto=0, scrubbedAny=false, imgAuto=0;
   items.forEach(it=>{
     if(!it||!it.model) return;
+    if(specLocked(it)) return;   /* v218：冻结条目不参与后台/模板自动同步 */
     // v143：每条产品只比对自己所用模板的版本，模板之间不互相触发
     const tp=tplForItem(it); const rev=tplRevOf(tp);
     let scrubbed=false; try{ scrubbed=scrubSpecValues(it); }catch(e){}
@@ -3527,6 +3552,7 @@ function isStructuredSpecKey(name){ try{ return TPL_STRUCT_GROUPS.indexOf(specGr
    - 附加行只取模板 spec/customFields（认证/保修/电机等），当前值优先，缺失才用模板值；
    - 幂等；装箱信息（pack）不在此列，绝不动。 */
 function hpTrimSpecStructured(it){
+  if(specLocked(it)) return false;   /* v218：冻结条目禁止 v204 裁剪 */
   if(!it || !Array.isArray(it.specRows)) return false;
   const p=(it.model)? (function(){try{return effProduct(it.model);}catch(e){return null;}})() : null;
   const cur={};
@@ -6588,7 +6614,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 217;
+  var APP_VER = 218;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
