@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v224</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v225</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -6456,7 +6456,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=224', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=225', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6655,7 +6655,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 224;
+  var APP_VER = 225;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
@@ -7628,6 +7628,47 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
       try{ col.setAttribute('data-fit',best.toFixed(3)); }catch(e){}
     }catch(e){}
   }
+  /* v225：PQS 产品图自动去白边。白底竖图四周留白多，contain 等比缩放后主体被压得很小；
+     自动检测四周纯白背景并裁掉，保留主体完整（含白色机身，靠阴影/轮廓判定边界），
+     使主体占满图框。结果按原图 src 缓存，导出 PDF 重渲时复用；非白底/裁剪失败自动回退原图。 */
+  var _hpTrimCache=new Map();
+  window.hpTrimWhite=function(src){
+    if(!src || src.indexOf('data:image')!==0) return Promise.resolve(src);
+    if(_hpTrimCache.has(src)) return Promise.resolve(_hpTrimCache.get(src));
+    return new Promise(function(resolve){
+      try{
+        var im=new Image();
+        im.onload=function(){
+          try{
+            var w=im.naturalWidth, h=im.naturalHeight;
+            if(!w||!h){ _hpTrimCache.set(src,src); return resolve(src); }
+            var cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+            var cx=cv.getContext('2d',{willReadFrequently:true}); cx.drawImage(im,0,0);
+            var px=cx.getImageData(0,0,w,h).data;
+            function ink(i){ if(px[i+3]<16) return false; return px[i]<235||px[i+1]<235||px[i+2]<235; }
+            var top=-1,bot=-1,left=-1,right=-1,x,y;
+            for(y=0;y<h&&top<0;y++) for(x=0;x<w;x++) if(ink((y*w+x)*4)){top=y;break;}
+            for(y=h-1;y>=0&&bot<0;y--) for(x=0;x<w;x++) if(ink((y*w+x)*4)){bot=y;break;}
+            for(x=0;x<w&&left<0;x++) for(y=0;y<h;y++) if(ink((y*w+x)*4)){left=x;break;}
+            for(x=w-1;x>=0&&right<0;x--) for(y=0;y<h;y++) if(ink((y*w+x)*4)){right=x;break;}
+            if(top<0){ _hpTrimCache.set(src,src); return resolve(src); }
+            var pad=Math.max(2,Math.round(Math.min(w,h)*0.03));
+            top=Math.max(0,top-pad); bot=Math.min(h-1,bot+pad);
+            left=Math.max(0,left-pad); right=Math.min(w-1,right+pad);
+            var cw=right-left+1, ch=bot-top+1;
+            if(cw*ch > w*h*0.94){ _hpTrimCache.set(src,src); return resolve(src); }
+            var cv2=document.createElement('canvas'); cv2.width=cw; cv2.height=ch;
+            var cx2=cv2.getContext('2d'); cx2.fillStyle='#fff'; cx2.fillRect(0,0,cw,ch);
+            cx2.drawImage(cv,left,top,cw,ch,0,0,cw,ch);
+            var out=cv2.toDataURL('image/jpeg',0.92);
+            _hpTrimCache.set(src,out); resolve(out);
+          }catch(e){ _hpTrimCache.set(src,src); resolve(src); }
+        };
+        im.onerror=function(){ _hpTrimCache.set(src,src); resolve(src); };
+        im.src=src;
+      }catch(e){ _hpTrimCache.set(src,src); resolve(src); }
+    });
+  };
   window.hpPqsRender=async function(){
     var pv=document.getElementById('preview'); if(!pv) return;
     var T=pqsT();
@@ -7637,6 +7678,11 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
       .filter(function(s){ return !/^(?:产品类别|產品類別|product\s*class)\s*[:：]/i.test(s); });
     var extra=String(d.extraCost||'').split('\n').map(function(s){return s.trim();}).filter(Boolean);
     var pic=d.picture||'', pic2=d.picture2||'';
+    /* v225：白底图自动去白边，避免 contain 把主体压得过小；预览与 PDF 导出共用同一缓存结果 */
+    try{
+      if(pic) pic=await window.hpTrimWhite(pic);
+      if(pic2) pic2=await window.hpTrimWhite(pic2);
+    }catch(e){}
     var brand=String(d.brand||'HUIPU');
     var comp=String(d.factoryName||brand);
     var cn=String(d.companyCn||'');
