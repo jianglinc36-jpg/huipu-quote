@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v212</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v213</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -1744,15 +1744,18 @@ async function seedOwner(uid){
   if(!myId){ try{ const { data:s } = await cloud.auth.getSession(); myId = s&&s.user&&s.user.id; }catch(e){} }
   if(!myId) return;
   try{
-    const { data: ex } = await cloud.database.from("quotation_members").select("id").eq("workspace_id", WS_ID).eq("user_id", myId).maybeSingle();
+    // v213：limit(1) 取代 maybeSingle——历史上同一 uid 可能被塞入多条 owner 行，
+    // maybeSingle 遇多行抛 "multiple rows"，会让 seedOwner 整体失败并反复 insert 更多重复行。
+    const { data: exList } = await cloud.database.from("quotation_members").select("id").eq("workspace_id", WS_ID).eq("user_id", myId).limit(1);
+    const ex=(exList&&exList[0])||null;
     if(ex && ex.id){
       await cloud.database.from("quotation_members").update({ role:"owner", perms: fullPerms(), status:"active" }).eq("id", ex.id);
     } else {
       const { error } = await cloud.database.from("quotation_members").insert({ workspace_id: WS_ID, user_id: myId, role:"owner", perms: fullPerms(), status:"active", invited_by: myId, joined_at: new Date().toISOString() });
       if(error) throw error;
     }
-    const { data: st } = await cloud.database.from("quotation_state").select("workspace_id").eq("workspace_id", WS_ID).maybeSingle();
-    if(!st){ await cloud.database.from("quotation_state").insert({ workspace_id: WS_ID, owner_id: myId, data:{}, updated_at: new Date().toISOString() }); }
+    const { data: stList } = await cloud.database.from("quotation_state").select("workspace_id").eq("workspace_id", WS_ID).limit(1);
+    if(!(stList&&stList.length)){ await cloud.database.from("quotation_state").insert({ workspace_id: WS_ID, owner_id: myId, data:{}, updated_at: new Date().toISOString() }); }
   }catch(e){ console.warn("seedOwner failed", e); throw e; }
 }
 
@@ -6369,7 +6372,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=212', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=213', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6568,7 +6571,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 212;
+  var APP_VER = 213;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
