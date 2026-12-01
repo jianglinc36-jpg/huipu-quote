@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=225', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=226', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v225</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v226</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -311,7 +311,35 @@ async function hpRestDirect(ms){
    ③ 失败不弹错误、不禁用界面，20 秒一轮自动重试，恢复后自动补写并提示；
    ④ 全程状态条可见；员工端仍按云端 settings.pqs 同步，互不影响。 */
 var PQS_PENDING_KEY = 'hp_admin_pqs_pending_v1';
+var PQS_LASTRESULT_KEY = 'hp_admin_pqs_lastresult_v1';
 var _pqsSyncing = false, _pqsSyncTimer = null, _pqsPendingMem = null;
+/* v226：模板「实质内容量」——普通文本字段 + 独立资料库版本 + 产品页 + 图片 + 自定义参数。
+   旧版 _ne 只数普通文本字段并把 pqsDb/products/图片排除，用户新建 PQS 数据库（有多个版本、
+   有图片、有产品页但文本框少）会被误判成「空模板」而拒绝保存。现在把这些都算进去。 */
+function pqsTemplateWeight(x){
+  x=x||{};
+  var n=0;
+  Object.keys(x).forEach(function(k){
+    if(['_savedAt','pqsDb','hiddenFields','customParams','products','picture','picture2'].indexOf(k)<0){
+      if(String(x[k]==null?'':x[k]).trim()!=='') n++;
+    }
+  });
+  try{ if(Array.isArray(x.pqsDb)) n+=x.pqsDb.length; }catch(e){}
+  try{ if(Array.isArray(x.products)) n+=x.products.length; }catch(e){}
+  try{ if(Array.isArray(x.customParams)) n+=x.customParams.length; }catch(e){}
+  try{ if(String(x.picture||'').length>200) n++; }catch(e){}
+  try{ if(String(x.picture2||'').length>200) n++; }catch(e){}
+  return n;
+}
+function pqsStateSave(txt,color,ok){
+  try{ localStorage.setItem(PQS_LASTRESULT_KEY,JSON.stringify({txt:txt,color:color||'#666',ok:!!ok,at:Date.now()})); }catch(e){}
+}
+function pqsStateRestore(){
+  try{
+    var r=JSON.parse(localStorage.getItem(PQS_LASTRESULT_KEY)||'null');
+    if(r&&r.txt) pqsState(r.txt,r.color);
+  }catch(e){}
+}
 function hpRestTok(){ return hpRestToken(); }
 function hpRestGetState(ms){
   var tok=hpRestTok();
@@ -392,7 +420,10 @@ function pqsQueuePending(o){
   try{ localStorage.setItem(PQS_PENDING_KEY,JSON.stringify(p)); return true; }
   catch(e){ return false; } /* 缓存配额不足时仍保留在内存，页面不关就不丢 */
 }
-function pqsState(txt,color){
+function pqsState(txt,color,keep){
+  /* v226：成功/失败结果持久化，页面重绘/切 tab 回来仍能读到真实状态；
+     keep=true 表示仅更新 DOM（调用方已单独决定持久化），避免中间态覆盖最终结果 */
+  if(!keep) pqsStateSave(txt,color,/^✅/.test(String(txt)));
   try{ var st=$('pqSaveState'); if(st){ st.textContent=txt; st.style.color=color||'#666'; } }catch(e){}
 }
 function pqsScheduleSync(){
@@ -428,8 +459,9 @@ async function pqsSyncPending(fromTimer){
     /* v191：云端读到了模板，但待写模板几乎是空的（空表单误点保存）→ 拒绝覆盖 */
     try{
       var _cloudP=((base[SYS_KEY]||{}).settings||{}).pqs||{};
-      function _ne(x){ return Object.keys(x||{}).filter(function(k){ return ['_savedAt','pqsDb','hiddenFields','customParams','products'].indexOf(k)<0 && String(x[k]==null?'':x[k]).trim()!==''; }).length; }
-      var _cn=_ne(_cloudP), _on=_ne(pend.o);
+      /* v226：改用 pqsTemplateWeight，把独立资料库版本/产品页/图片也算进内容量，
+         避免「新建数据库（多版本+图片）却因文本框少」被误判为空模板而拒绝保存 */
+      var _cn=pqsTemplateWeight(_cloudP), _on=pqsTemplateWeight(pend.o);
       if(_cn>=5 && _on<Math.ceil(_cn*0.3)){
         pqsState('❌ 已阻止：云端模板有 '+_cn+' 项内容，待写模板只有 '+_on+' 项。请点「🔄 重新读取云端」后再改','#c5221f');
         try{ badge('❌ 已阻止空模板覆盖云端数据',false,10000); }catch(e){}
@@ -3133,8 +3165,8 @@ function renderPqs(M){
          确实要清空全部字段时，按住 Shift 再点保存即可强制。 */
       try{
         var _cp=(SYS.settings&&SYS.settings.pqs)||{};
-        function _ne2(x){ return Object.keys(x||{}).filter(function(k){ return ['_savedAt','pqsDb','hiddenFields','customParams','products'].indexOf(k)<0 && String(x[k]==null?'':x[k]).trim()!==''; }).length; }
-        var _c2=_ne2(_cp), _o2=_ne2(o);
+        /* v226：统一用 pqsTemplateWeight，避免新建数据库（多版本+图片）被误判空模板 */
+        var _c2=pqsTemplateWeight(_cp), _o2=pqsTemplateWeight(o);
         if(!(ev&&ev.shiftKey) && _c2>=5 && _o2<Math.ceil(_c2*0.3)){
           setState('❌ 已阻止保存：云端模板有 '+_c2+' 项内容，当前表单几乎为空（'+_o2+' 项）。请先点「🔄 重新读取云端」','#c5221f',false);
           bag('❌ 已阻止空模板覆盖云端数据；确认要清空请 Shift+点保存','#c5221f',10000);
@@ -3155,6 +3187,8 @@ function renderPqs(M){
       bag('❌ 保存失败：'+m,'#c5221f',10000);
     }
   };
+  /* v226：页面重绘/切 tab 回来后，恢复上一次保存的真实结果（避免「卡在写入中」的假象） */
+  try{ pqsStateRestore(); }catch(e){}
 }
 
 function renderSettings(M){
@@ -3215,7 +3249,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 225, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 226, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
