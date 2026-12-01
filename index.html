@@ -6347,6 +6347,14 @@ async function pv90SyncSys(){
               if(Array.isArray(sn.products)) o.products=sn.products.map(function(pp){
                 var q={}; Object.keys(pp||{}).forEach(function(k){ q[k]=pp[k]; }); return q; /* v201：不再剔除图片 */
               });
+              /* v223：单产品版本以顶层字段为权威对齐 products[0]，兼容历史坏快照
+                 （如 SG-02A 版本里 products[0] 残留 SG-02B/¥68），避免前端型号张冠李戴。 */
+              if(o.products && o.products.length===1){
+                var _pk=['pqsModel','modelNumber','productName','features','productClass','unitSizeWeight','colorBox',
+                  'exportCarton','netWeight','grossWeight','qtyCarton','containerQty','hsCode','certificates','picture',
+                  'picture2','price','priceCny','priceUsd'];
+                _pk.forEach(function(k){ if(o[k]!==undefined) o.products[0][k]=o[k]; });
+              }
               return o;
             });
             localStorage.setItem('huipu_pqsdb_frontend_v1',JSON.stringify(_slim));
@@ -6448,7 +6456,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=222', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=223', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6647,7 +6655,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 222;
+  var APP_VER = 223;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
