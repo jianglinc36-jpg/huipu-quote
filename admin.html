@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=213', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=214', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v213</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v214</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -959,7 +959,9 @@ async function fetchSaves(){
   _savesOfflineAt=null;
   throw new Error(hpDiagErr(lastErr));
 }
-function sumOf(r){ var s=r.summary||{}; return {customer:s.customer||"",items:s.items||0,qty:Number(s.qty)||0,amount:Number(s.amount)||0,currency:s.currency||"CNY",status:s.status||"active",type:s.type||"quote",products:s.products||[]}; }
+/* v214：新项目 quotation_saves.summary 列为 text，PostgREST 把对象写成 JSON 字符串；统一解析兼容 jsonb/text 两种表 */
+function hpParseSummary(v){ if(v&&typeof v==="object") return v; if(typeof v==="string"){ try{ var o=JSON.parse(v); return (o&&typeof o==="object")?o:{}; }catch(e){ return {}; } } return {}; }
+function sumOf(r){ var s=hpParseSummary(r.summary); return {customer:s.customer||"",items:s.items||0,qty:Number(s.qty)||0,amount:Number(s.amount)||0,currency:s.currency||"CNY",status:s.status||"active",type:s.type||"quote",products:s.products||[]}; }
 function monthKey(s){ return String(s||"").slice(0,7); }
 async function renderDash(M){
   var rows,mems=[];
@@ -1121,7 +1123,7 @@ async function arcQuote(id){
   var row=(_savesCache||[]).find(function(x){ return String(x.id)===String(id); });
   var s=row?sumOf(row):{};
   var to=s.status==="archived"?"active":"archived";
-  var ns=Object.assign({},row?row.summary||{}:s,{status:to});
+  var ns=Object.assign({},row?hpParseSummary(row.summary):s,{status:to});
   var r=await cloud.database.from("quotation_saves").update({summary:ns}).eq("id",id);
   if(r.error) alert("操作失败："+(r.error.message||r.error)); else { badge(to==="archived"?"已归档":"已取消归档",true); showTab("quotes"); }
 }
@@ -1130,7 +1132,7 @@ async function viewQuote(id){
   try{
     var r=await withTimeout(cloud.database.from("quotation_saves").select("title,data,created_at,user_name,summary").eq("id",id).maybeSingle(),20000);
     if(!r.data){ $("modalBox").innerHTML='<h3>记录不存在</h3>'; return; }
-    var d=r.data.data||{}; var items=d.huipu_items_v1||[]; var s=r.data.summary||{};
+    var d=r.data.data||{}; var items=d.huipu_items_v1||[]; var s=hpParseSummary(r.data.summary);
     var h='<h3>'+esc(r.data.title||"")+' <span class="hint">'+fmtDT(r.data.created_at)+' · '+esc(r.data.user_name||"")+'</span></h3>';
     h+='<div class="bar"><span class="hint">客户：'+esc(s.customer||"—")+' · 金额：'+money(s.amount)+' '+esc(s.currency||"")+'</span>'
       +'<span style="flex:1"></span><button class="btn ghost sm" id="vqJson">导出JSON</button><button class="btn ghost sm" id="vqClose">关闭</button></div>';
@@ -3068,7 +3070,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 213, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 214, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
