@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=218', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=219', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v218</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v219</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -1683,6 +1683,9 @@ function firstCandidate(v){
    - 值优先取资料库该型号已选值，缺失才用模板第一个候选；
    - 产品编辑页只能改值，不能改名/增删行（改参数请到固定参数模板页）。 */
 var TPL_STRUCT_KEYS=["voltage","power","windspeed","gears","frequency","material"];
+/* v219：后台模板编辑界面固定字段的呈现顺序（对齐 BATCH_FIELDS：功率→电压→频率→风速→档位→材质）。
+   adminTemplateSpecRows 用本顺序生成 spec_text，使「应用到产品」与界面所见一致。 */
+var ADMIN_STRUCT_ORDER=["power","voltage","frequency","windspeed","gears","material"];
 var ADMIN_TPL_LABEL={};
 TPL_STRUCT_KEYS.forEach(function(fk){ ADMIN_TPL_LABEL[fk]=""; });
 BATCH_FIELDS.forEach(function(f){ if(TPL_STRUCT_KEYS.indexOf(f[0])>=0) ADMIN_TPL_LABEL[f[0]]=f[1]; });
@@ -1749,12 +1752,14 @@ function adminTemplateSpecRows(m,p){
     if(!val) return;
     seen[k]=1; out.push([name,val]);
   };
-  TPL_STRUCT_KEYS.forEach(function(fk){
+  /* v219：顺序与后台模板编辑界面一致——结构化字段(功率→电压→频率→风速→档位→材质)
+     → 固定字段区的自定义字段(customFields) → 固定规格参数区(spec，末尾为「手柄」)。 */
+  ADMIN_STRUCT_ORDER.forEach(function(fk){
     var v=t.fields&&t.fields[fk];
     if(v!=null&&String(v).trim()!=="") add(ADMIN_TPL_LABEL[fk]||fk,v);
   });
-  (t.spec||[]).forEach(function(r){ if(r&&r[0]) add(r[0],r[1]); });
   (t.customFields||[]).forEach(function(r){ if(r&&r[0]) add(r[0],r[1]); });
+  (t.spec||[]).forEach(function(r){ if(r&&r[0]) add(r[0],r[1]); });
   if(!out.length) return adminDedupeRows(parseSpecLines(p.spec_text));
   return out;
 }
@@ -3133,7 +3138,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 218, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 219, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
