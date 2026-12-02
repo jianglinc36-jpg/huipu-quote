@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v226</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v227</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -5468,12 +5468,16 @@ async function hpLetterboxForExport(root){
         var bw=im.offsetWidth||0, bh=im.offsetHeight||0;
         var src=im.getAttribute('src')||'';
         if(!w||!h||!bw||!bh||!src){ res(); return; }
-        var c=document.createElement('canvas'); c.width=bw; c.height=bh;
+        /* v227：按 3 倍分辨率预绘留白图。旧版用 1x CSS 尺寸(约312x280)预绘，
+           随后 html2canvas 以 3x 截图时把这张小图再放大 3 倍 → 二次降采样，产品图发糊。
+           这里直接输出 3x 的图，配合 HTML 元素框仍是 bw×bh，截图时正好 1:1 采样。 */
+        var HD=3;
+        var c=document.createElement('canvas'); c.width=bw*HD; c.height=bh*HD;
         var x=c.getContext('2d');
-        x.fillStyle='#ffffff'; x.fillRect(0,0,bw,bh);
+        x.fillStyle='#ffffff'; x.fillRect(0,0,c.width,c.height);
         try{ x.imageSmoothingEnabled=true; x.imageSmoothingQuality='high'; }catch(_){}
-        var r=Math.min(bw/w,bh/h), dw=Math.max(1,Math.round(w*r)), dh=Math.max(1,Math.round(h*r));
-        x.drawImage(im, Math.round((bw-dw)/2), Math.round((bh-dh)/2), dw, dh);
+        var r=Math.min(c.width/w,c.height/h), dw=Math.max(1,Math.round(w*r)), dh=Math.max(1,Math.round(h*r));
+        x.drawImage(im, Math.round((c.width-dw)/2), Math.round((c.height-dh)/2), dw, dh);
         var out=c.toDataURL('image/png');
         if(!out||out.indexOf('data:image/png')!==0){ res(); return; }
         im.dataset.hpLb='1';
@@ -6456,7 +6460,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=226', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=227', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6655,7 +6659,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 226;
+  var APP_VER = 227;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
@@ -7657,9 +7661,16 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
             left=Math.max(0,left-pad); right=Math.min(w-1,right+pad);
             var cw=right-left+1, ch=bot-top+1;
             if(cw*ch > w*h*0.94){ _hpTrimCache.set(src,src); return resolve(src); }
-            var cv2=document.createElement('canvas'); cv2.width=cw; cv2.height=ch;
-            var cx2=cv2.getContext('2d'); cx2.fillStyle='#fff'; cx2.fillRect(0,0,cw,ch);
-            cx2.drawImage(cv,left,top,cw,ch,0,0,cw,ch);
+            /* v227：裁剪后按高质量插值放大到长边≥900px。旧版直接输出裁剪框(约221x274)，
+               像素面积仅为原图37%，A4 横版 PDF 里产品图约900px宽 → 放大4倍严重发糊。
+               放大不改变真实细节，但避免导出链路再次降采样，配合重新上传的高清原图才能真正清晰。 */
+            var TARGET=900;
+            var sc=Math.max(1, TARGET/Math.max(cw,ch));
+            var ow=Math.max(1,Math.round(cw*sc)), oh=Math.max(1,Math.round(ch*sc));
+            var cv2=document.createElement('canvas'); cv2.width=ow; cv2.height=oh;
+            var cx2=cv2.getContext('2d'); cx2.fillStyle='#fff'; cx2.fillRect(0,0,ow,oh);
+            try{ cx2.imageSmoothingEnabled=true; cx2.imageSmoothingQuality='high'; }catch(_){}
+            cx2.drawImage(cv,left,top,cw,ch,0,0,ow,oh);
             var out=cv2.toDataURL('image/jpeg',0.92);
             _hpTrimCache.set(src,out); resolve(out);
           }catch(e){ _hpTrimCache.set(src,src); resolve(src); }
