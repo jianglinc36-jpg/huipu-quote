@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=226', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=227', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v226</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v227</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -2317,8 +2317,11 @@ function editProductImg(m){
       // v149：透明 PNG 自动垫白底——不垫的话转 JPEG 后透明区域会变黑
       ctx.fillStyle="#ffffff"; ctx.fillRect(0,0,W,H);
       ctx.drawImage(img,0,0,W,H);
-      var q=0.8,url;
-      do{ url=c.toDataURL("image/jpeg",q); q-=0.12; }while(url.length>160000&&q>0.3); // v150：上限 260KB→160KB，整行更小保存更快
+      var q=0.85,url;
+      /* v227：画质提升——旧版最长边仅 480px、JPEG 0.8、上限 160KB，导致导出放大后发糊。
+         现提升到 1000px/0.85/240KB，足以覆盖 A4 横版 PDF 里产品图约 900px 的呈现宽度。
+         单键增量写(hp_patch_state)，不影响整行体积。 */
+      do{ url=c.toDataURL("image/jpeg",q); q-=0.1; }while(url.length>240000&&q>0.35);
       if(!url||url.length<64||url==="data:,") throw new Error("压缩后的图片数据为空（canvas 导出失败）");
       return url;
     }catch(e){ throw new Error("图片压缩失败："+(e.message||e)); }
@@ -2330,7 +2333,7 @@ function editProductImg(m){
     im.onload=async function(){
       try{
         setStatus("正在压缩图片…");
-        var url=compressTo(im,480);
+        var url=compressTo(im,1000); // v227：480→1000px，源头画质提升
         await saveImg(url,tag);
       }catch(e){ setStatus((e.message||e),true); alert(e.message||e); }
     };
@@ -3249,7 +3252,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 226, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 227, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
