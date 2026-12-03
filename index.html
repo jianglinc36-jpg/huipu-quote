@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v227</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v228</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -1806,6 +1806,53 @@ function gatherState(){
   });
   return o;
 }
+/* v228：PQS 精简数据库缓存生成 —— 抽成公共函数，让 owner(pullCloud→applyState)
+   与员工(mergeCloudDb)两条拉取链路都能更新，避免 owner 后台更新后前端取不到新版本。
+   输入 sys(huipu_sys_v1)，返回精简数组并写入 localStorage。 */
+function hpBuildPqsSlim(sys){
+  try{
+    var pqs=(sys&&sys.settings&&sys.settings.pqs)||{};
+    var fedb=Array.isArray(pqs.pqsDb)?pqs.pqsDb:[];
+    var slim=fedb.map(function(x){
+      var sn=(x&&x.snap)||{}; var o={model:String(x.model||''),savedAt:x.savedAt||'',label:String(x.label||'')};
+      ['pqsModel','modelNumber','productName','features','productClass','unitSizeWeight','colorBox','exportCarton',
+       'netWeight','grossWeight','qtyCarton','containerQty','price','priceCny','priceUsd','hsCode','certificates',
+       'extraCost','priceNote','terms','contactInfo','brand','companyCn','addr','web','factoryName',
+       'salesPerson','mobile','email','date','labels','picture','picture2'].forEach(function(k){ if(sn[k]!==undefined) o[k]=sn[k]; });
+      if(Array.isArray(sn.products)) o.products=sn.products.map(function(pp){
+        var q={}; Object.keys(pp||{}).forEach(function(k){ q[k]=pp[k]; }); return q;
+      });
+      /* v223：单产品版本以顶层字段为权威对齐 products[0]，兼容历史坏快照 */
+      if(o.products && o.products.length===1){
+        var pk=['pqsModel','modelNumber','productName','features','productClass','unitSizeWeight','colorBox',
+          'exportCarton','netWeight','grossWeight','qtyCarton','containerQty','hsCode','certificates','picture',
+          'picture2','price','priceCny','priceUsd'];
+        pk.forEach(function(k){ if(o[k]!==undefined) o.products[0][k]=o[k]; });
+      }
+      return o;
+    });
+    var _json=JSON.stringify(slim);
+    /* v228：内容未变则不重写（2.8MB 大字符串频繁写 localStorage 会拖慢弱机，且易撞配额） */
+    try{ if(localStorage.getItem('huipu_pqsdb_frontend_v1')===_json) return slim; }catch(e){}
+    try{
+      localStorage.setItem('huipu_pqsdb_frontend_v1',_json);
+    }catch(qe){
+      /* 配额超限降级：剔除所有 base64 图片再写，保证型号/价格/规格等核心版本数据一定可用
+         （图片缺失时 mergedRaw 会回退资料库图，不影响出单） */
+      try{
+        var slim2=slim.map(function(x){
+          var y={}; Object.keys(x).forEach(function(k){ if(/^picture2?$/i.test(k)) return; y[k]=x[k]; });
+          if(Array.isArray(y.products)) y.products=y.products.map(function(p){
+            var q={}; Object.keys(p||{}).forEach(function(k){ if(/^picture2?$/i.test(k)) return; q[k]=p[k]; }); return q;
+          });
+          return y;
+        });
+        localStorage.setItem('huipu_pqsdb_frontend_v1',JSON.stringify(slim2));
+      }catch(e){}
+    }
+    return slim;
+  }catch(e){ return null; }
+}
 function applyState(state, withDb){
   if(!state||typeof state!=="object") return;
   // 卖方信息不随载入记录覆盖：每个人只管理自己的（即使管理员载入员工报价，也不改写本机卖方）
@@ -1836,6 +1883,9 @@ function applyState(state, withDb){
       try{ hpDbSnapTake(); }catch(e){} // v147：云端拉回后重置差分基线
     }catch(e){}
   }
+  /* v228：owner/admin 走 pullCloud→applyState(withDb=true)，必须同步刷新 PQS 精简版本库缓存，
+     否则后台新增/更新的型号版本前端永远取不到（回退资料库老数据）。 */
+  if(withDb && state["huipu_sys_v1"]){ try{ hpBuildPqsSlim(state["huipu_sys_v1"]); }catch(e){} }
   // 源头防御：云端快照里的清单可能含空条目（null），会导致预览渲染整链报错
   try{ const arr=loadJSON(ITEMS_KEY,null); if(Array.isArray(arr)) saveJSON(ITEMS_KEY, arr.filter(Boolean)); }catch(e){}
   restore();
@@ -6340,29 +6390,8 @@ async function pv90SyncSys(){
           /* v198：下发精简版独立库到员工端 —— 每型号保存的版本是前端调取的唯一权威来源。
              v201：必须带上 picture/picture2 —— 否则型号换了、价格规格换了，主图却仍是后台模板第一个型号的旧图。
              这几个 base64 图单张仅约 10~15KB，三个型号合计不到 50KB，远小于一次 localStorage 写入余量。 */
-          try{
-            var _fedb=(sys.settings.pqs&&Array.isArray(sys.settings.pqs.pqsDb))?sys.settings.pqs.pqsDb:[];
-            var _slim=_fedb.map(function(x){
-              var sn=(x&&x.snap)||{}; var o={model:String(x.model||''),savedAt:x.savedAt||'',label:String(x.label||'')};
-              ['pqsModel','modelNumber','productName','features','productClass','unitSizeWeight','colorBox','exportCarton',
-               'netWeight','grossWeight','qtyCarton','containerQty','price','priceCny','priceUsd','hsCode','certificates',
-               'extraCost','priceNote','terms','contactInfo','brand','companyCn','addr','web','factoryName',
-               'salesPerson','mobile','email','date','labels','picture','picture2'].forEach(function(k){ if(sn[k]!==undefined) o[k]=sn[k]; });
-              if(Array.isArray(sn.products)) o.products=sn.products.map(function(pp){
-                var q={}; Object.keys(pp||{}).forEach(function(k){ q[k]=pp[k]; }); return q; /* v201：不再剔除图片 */
-              });
-              /* v223：单产品版本以顶层字段为权威对齐 products[0]，兼容历史坏快照
-                 （如 SG-02A 版本里 products[0] 残留 SG-02B/¥68），避免前端型号张冠李戴。 */
-              if(o.products && o.products.length===1){
-                var _pk=['pqsModel','modelNumber','productName','features','productClass','unitSizeWeight','colorBox',
-                  'exportCarton','netWeight','grossWeight','qtyCarton','containerQty','hsCode','certificates','picture',
-                  'picture2','price','priceCny','priceUsd'];
-                _pk.forEach(function(k){ if(o[k]!==undefined) o.products[0][k]=o[k]; });
-              }
-              return o;
-            });
-            localStorage.setItem('huipu_pqsdb_frontend_v1',JSON.stringify(_slim));
-          }catch(e){}
+          /* v228：复用公共函数 hpBuildPqsSlim（applyState 与 mergeCloudDb 共用同一套精简逻辑） */
+          hpBuildPqsSlim(sys);
           _pq=JSON.stringify(_pqObj);
         }catch(e){ _pq=JSON.stringify(sys.settings.pqs); }
       }
@@ -6460,7 +6489,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=227', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=228', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6659,7 +6688,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 227;
+  var APP_VER = 228;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
