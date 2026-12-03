@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v229</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v230</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -6489,7 +6489,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=229', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=230', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6688,7 +6688,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 229;
+  var APP_VER = 230;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
@@ -6741,6 +6741,8 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   // 彻底换新：注销 SW、清空所有缓存，再用带时间戳的地址重载
   window.hpApplyUpdate = function(){
     ls('huipu_auto_upd_at', String(now()));
+    /* v230: force rebuild PQS slim cache so updated db images/params take effect */
+    try{ localStorage.removeItem('huipu_pqsdb_frontend_v1'); localStorage.removeItem('huipu_pqs_v1'); }catch(e){}
     var fired = false;
     function go(){
       if(fired) return;
@@ -6813,7 +6815,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
       try{
         for(var i=0;i<localStorage.length;i++){
           var k = localStorage.key(i) || '';
-          if(/^huipu_(tpl_cache|last_err|last_chk|auto_upd)/.test(k)) del.push(k);
+          if(/^huipu_(tpl_cache|last_err|last_chk|auto_upd|pqsdb_frontend|pqs_v1|pqs_)/.test(k)) del.push(k);
         }
       }catch(e){}
       del.forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} });
