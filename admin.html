@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=234', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=235', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v234</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v235</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -1488,6 +1488,11 @@ async function renderMembers(M){
 /* ---------- 资料库 ---------- */
 var _dbSearch="";
 var _dbCat="";
+/* v235：资料库勾选集持久化 —— 旧版勾选状态只存在 DOM 的 .dbChk:checked 上，
+   表格任何一次重绘（云端数据加载完成自愈、分类筛选、删型号后 showTab('db')、
+   类别下拉 onchange 等）都会把勾选清空，导致「应用到勾选产品 / 批量修改」误报
+   「请先勾选产品」。这里用独立集合记住勾选型号，重绘时回填，彻底根治。 */
+var _dbSel={};
 var PROD_CATS=["壁挂式吹风机","家用吹风机","高速吹风机","AC吹风机","造型器","折叠吹风机"];
 /* v147：全部已知类别 = 预设 + 后台手动新增（SYS.settings.dbCats）+ 资料库产品在用的类别 */
 function knownCats(){
@@ -1654,7 +1659,7 @@ function renderDbTable(){
     var p=effProduct(m); if(!p) return;
     var src=p._src==="custom"?'<span class="badge">自定义</span>':(p._src==="override"?'<span class="badge warn">已改</span>':'<span class="badge gray">内置</span>');
     var img=prodImg(m);
-    h+='<tr><td style="text-align:center"><input type="checkbox" class="dbChk" value="'+esc(m)+'"></td><td>'+(img?'<img class="pv-img" src="'+img+'">':"")+'</td>'
+    h+='<tr><td style="text-align:center"><input type="checkbox" class="dbChk" value="'+esc(m)+'"'+(_dbSel[m]?' checked':'')+'></td><td>'+(img?'<img class="pv-img" src="'+img+'">':"")+'</td>'
      +'<td class="l"><b>'+esc(m)+'</b></td><td class="l">'+catCellHtml(m,p.category)+'</td>'
      +'<td>'+esc((p.power||"")+" "+(p.voltage||""))+'</td><td>'+esc(p.packing||p.moq||"")+'</td>'
      +'<td>'+(p.price_rmb!=null?esc(p.price_rmb):"")+'</td>'
@@ -1668,7 +1673,14 @@ function renderDbTable(){
   var _delN=Object.keys(DB.deleted||{}).length;
   var _builtinLive=PRODUCTS.filter(function(p){ return !(DB.deleted&&DB.deleted[p.model]); }).length;
   if(cnt) cnt.textContent='内置 '+_builtinLive+' · 自定义 '+customs.length+' · 有覆盖 '+ovs.length+' · 当前显示 '+models.length+(_delN?(' · 已彻底删除 '+_delN):'');
-  $("dbSelAll").onchange=function(){ var on=this.checked; document.querySelectorAll(".dbChk").forEach(function(c){ c.checked=on; }); };
+  $("dbSelAll").onchange=function(){ var on=this.checked; document.querySelectorAll(".dbChk").forEach(function(c){ c.checked=on; if(on) _dbSel[c.value]=true; else delete _dbSel[c.value]; }); };
+  // v235：勾选即时同步到持久集合，重绘后回填
+  wrap.querySelectorAll(".dbChk").forEach(function(c){
+    c.onchange=function(){ if(c.checked) _dbSel[c.value]=true; else delete _dbSel[c.value]; };
+  });
+  var _allChk=document.querySelectorAll(".dbChk"), _allOn=_allChk.length>0;
+  for(var _ai=0;_ai<_allChk.length;_ai++){ if(!_allChk[_ai].checked){ _allOn=false; break; } }
+  $("dbSelAll").checked=_allOn;
   // v148：列表内直接改类别
   wrap.querySelectorAll(".catSel").forEach(function(s){
     s.onchange=async function(){
@@ -1687,7 +1699,7 @@ function renderDbTable(){
     var m=b.dataset.d;
     if(!confirm("⚠ 彻底删除型号「"+m+"」？\n\n· 从后台资料库、员工端、所有下拉与「从现有资料库调用」列表永久移除\n· 同时清除该型号的参数、价格、规格与图片\n· 已生成的报价单 / 历史记录不受影响\n\n此操作默认不可恢复（误删可用上方「↩ 恢复全部彻底删除」找回）。确定删除？")) return;
     DB.deleted=DB.deleted||{}; DB.deleted[m]=true;
-    delete DB.custom[m]; delete DB.overrides[m];
+    delete DB.custom[m]; delete DB.overrides[m]; delete _dbSel[m]; // v235：同步移除勾选
     /* v194：图片键 + 资料库合并为一次云端写，不再串行两次 2MB 上传 */
     var patch={}; Object.keys(DB.deleted).forEach(function(x){ patch[IMG_PFX+x]=null; });
     var s=splitDbImages(); var dbOut=Object.assign({},s.db||{}); delete dbOut.specCands; patch[DB_KEY]=dbOut;
@@ -1961,7 +1973,17 @@ function readSpecEditor(rowsId){
 }
 /* ---------- 批量操作 ---------- */
 function selectedModels(){
-  return Array.prototype.slice.call(document.querySelectorAll(".dbChk:checked")).map(function(c){ return c.value; });
+  /* v235：优先读持久集合 _dbSel（勾选不因表格重绘而丢）；同时兼容 DOM 上临时的勾选。
+     过滤掉已彻底删除/已隐藏的型号，避免误应用。 */
+  var set={}, out=[];
+  Object.keys(_dbSel).forEach(function(m){ set[m]=true; });
+  document.querySelectorAll(".dbChk:checked").forEach(function(c){ set[c.value]=true; });
+  Object.keys(set).forEach(function(m){
+    if(DB.deleted&&DB.deleted[m]) return;
+    var ov=DB.overrides&&DB.overrides[m]; if(ov&&ov._hidden) return;
+    out.push(m);
+  });
+  return out.sort();
 }
 function batchWriteField(m,k,v){
   if(v==="__CLEAR__"){ // 清空：写入 overrides 哨兵，effProduct 会转为空值并阻止内置库回填
@@ -2128,7 +2150,7 @@ function openTemplate(){
    +'<div id="tpSpecRows">'+(ts.length?ts.map(function(r){ return specRowHtml(r[0],tplJoinVals(r[1],[r[0]])); }).join(""):"")+'</div>'
    +'<button type="button" class="btn sm ghost" id="tpAdd" style="margin-top:6px">＋ 添加参数</button>'
    +'<div class="bar" style="margin-top:10px"><button class="btn" id="tpSave">保存模板</button><button class="btn" id="tpApply">应用到勾选产品</button><button class="btn ghost" id="tpCancel">关闭</button></div>'
-   +'<div class="hint" style="margin-top:6px">「应用到勾选产品」规则：内置字段=模板非空项覆盖；自定义字段与规格参数=同名以模板为准、其余保留。</div>';
+   +'<div class="hint" style="margin-top:6px"'+(selectedModels().length?'':' id="tplNoSelHint"')+'>当前已勾选 <b style="color:#0a6b3d">'+selectedModels().length+'</b> 个产品 · 规则：内置字段=模板非空项覆盖；自定义字段与规格参数=同名以模板为准、其余保留。</div>';
   openModal(h);
   $("tpCancel").onclick=closeModal;
   bindTplFieldRows();
@@ -2219,7 +2241,7 @@ function batchDeleteSel(){
   DB.deleted=DB.deleted||{};
   ms.forEach(function(m){
     DB.deleted[m]=true;
-    delete DB.custom[m]; delete DB.overrides[m];
+    delete DB.custom[m]; delete DB.overrides[m]; delete _dbSel[m]; // v235：同步移除勾选
   });
   /* v194：所有图片键删除 + 资料库写入合并成一次云端写（旧版 N+1 次，删 6 个要传 14MB）；
      顺带把历史删除清单里可能残留的孤儿图键一并清掉。 */
