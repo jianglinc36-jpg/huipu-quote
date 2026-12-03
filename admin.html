@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=231', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=232', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v231</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v232</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -442,7 +442,7 @@ async function pqsSyncPending(fromTimer){
   try{
     /* 取云端全量底：优先直连 GET（8s），失败用页面加载时的缓存，保证不覆盖其它云键 */
     var base=null;
-    try{ base=await hpRestGetState(8000); }catch(e){ lastErr=String((e&&e.message)||e||''); }
+    try{ base=await hpRestGetState(45000); }catch(e){ lastErr=String((e&&e.message)||e||''); }
     if(!base||!Object.keys(base).length) base=_stateCache;
     /* v191：曾经成功读到过数据（有本机快照）却突然读空 = 会话/RLS 异常。
        此时若继续 upsert 只含 huipu_sys_v1 的整列 data，会把资料库、图片、报价清单等
@@ -677,12 +677,12 @@ async function readState(force){
   if(!force&&_stateCache) return _stateCache;
   var st=null, lastErr=null;
   /* ① 直连（与保存同一条链路、同一个 token） */
-  try{ var s1=await hpRestGetState(9000); if(s1&&Object.keys(s1).length) st=s1; }
+  try{ var s1=await hpRestGetState(45000); if(s1&&Object.keys(s1).length) st=s1; }
   catch(e){ lastErr=e; }
   /* ② 回退 supabase-js */
   if(!st){
     try{
-      var r=await withTimeout(cloud.database.from("quotation_state").select("data").eq("workspace_id",WS_ID).maybeSingle(),12000);
+      var r=await withTimeout(cloud.database.from("quotation_state").select("data").eq("workspace_id",WS_ID).maybeSingle(),45000);
       if(r&&r.error) throw r.error;
       var s2=(r&&r.data&&r.data.data)||{};
       if(s2&&Object.keys(s2).length) st=s2;
@@ -3129,7 +3129,7 @@ function renderPqs(M){
     try{
       var tok=hpRestTok();
       if(!tok){ pqsState('❌ 本地登录凭证缺失：请重新登录后台后再自检','#c5221f'); return; }
-      var st=await hpRestGetState(12000);
+      var st=await hpRestGetState(45000);
       if(!st||!Object.keys(st).length){ pqsState('⚠ 云端已连通，但数据库里还没有数据行：点「💾 保存模板到云端」后系统会自动新建','#9a5b00'); return; }
       var sys=st[SYS_KEY]||{}; var p=(sys.settings||{}).pqs||{};
       var ec=String(p.extraCost||'').split('\n').filter(function(x){return String(x).trim();});
@@ -3252,7 +3252,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 231, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 232, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
