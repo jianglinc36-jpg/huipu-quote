@@ -1,5 +1,5 @@
 {
-  "version": 227,
-  "built": "2026-12-02T02:20:15.000Z",
-  "notes": "v227 修复导出产品图模糊/质感差：导出前留白预绘(hpLetterboxForExport)旧版用1x CSS尺寸(约312x280)导致html2canvas 3x截图时二次放大发糊，改为3x分辨率预绘；去白边(hpTrimWhite)旧版直接输出裁剪框(约221x274，仅原图37%像素)改为高质量插值放大到长边900px；后台上传压缩上限480px→1000px、JPEG 0.8→0.85，从源头提升清晰度。注：已上传的老图仍是480px源，需后台重新上传高清原图才能完全清晰。"
+  "version": 228,
+  "built": "2026-12-03T01:11:13.000Z",
+  "notes": "v228 修复后台更新PQS数据库后前端取不到新版本：owner/admin 走 pullCloud→applyState 路径从不刷新 PQS 精简版本库缓存(huipu_pqsdb_frontend_v1)，只有员工 mergeCloudDb 路径才写；抽出公共函数 hpBuildPqsSlim 让三条链路(applyState/mergeCloudDb/同步模板)共用；缓存超配额时降级剔除图片保核心数据；云端48个单产品版本 products[0] 串号对齐顶层。另修复 PQS 产品图 AI 超分高清化。"
 }
