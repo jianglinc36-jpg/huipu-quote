@@ -1,5 +1,5 @@
 {
-  "version": 229,
-  "built": "2026-12-03T01:35:36.479Z",
-  "notes": "v229 修复 PQS 报价单图片不随型号加载高清图：RCY-67588C/RCY-67588H 等16个型号在后台资料库已更新为高清图，但PQS独立库快照仍留低清旧图(11KB)，前端PQS优先取快照图导致显示旧图。将资料库高清图智能同步回PQS快照(仅高清替换低清，避免降级)，并刷新 _savedAt 触发前端 slim 缓存重建。"
+  "version": 230,
+  "built": "2026-12-03T01:46:45.620Z",
+  "notes": "v230 修复 PQS 换图/改参数后即使更新版本也不生效：hpApplyUpdate 自更新只清 Cache Storage/SW、不清 localStorage 的 huipu_pqsdb_frontend_v1 精简版本库缓存，导致前端仍读旧图旧参数；在自更新与深度修复(hpResetLocalCache)流程中加入强制清理 PQS 缓存，确保重建后取云端最新。"
 }
