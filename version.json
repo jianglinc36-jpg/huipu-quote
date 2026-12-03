@@ -1,5 +1,5 @@
 {
-  "version": 232,
-  "built": "2026-12-03T03:27:31.156Z",
-  "notes": "v232 根治图片不跟随数据库/后台云端不可用：①前端 slim 缓存不再内嵌 3.42MB base64 图（曾撑爆 localStorage 5MB 配额→自动剔图→回退内置旧图库），图片改存 IndexedDB 独立键 pqsimg_<型号>，slim 瘦到 61KB；mergedRaw 从 HP_IMG_CACHE 按型号取图。②后台读整行 6.8MB 超时从 8/9/12s 延长到 45s（印度节点读 6.8MB 需 16~47s，原超时必然失败→误判云端不可用）。"
+  "version": 233,
+  "built": "2026-12-03T04:20:00.000Z",
+  "notes": "v233 云端迁移：旧项目 huipu2 因 Egress 7.36GB/5GB 超额导致数据库 Unhealthy、前后端全部超时。新建新加坡节点项目 bnvfpbmaferlplmcvgpo（ap-southeast-1，延迟大幅降低），完整迁移 6.99MB 状态/171键/162图/69条PQS/2个RPC/4张表，重建 3 个登录账号（统一密码 lyy123456）。前端已切换新项目 URL/key。"
 }
