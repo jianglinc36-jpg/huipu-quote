@@ -1,5 +1,5 @@
 {
-  "version": 230,
-  "built": "2026-12-03T01:46:45.620Z",
-  "notes": "v230 修复 PQS 换图/改参数后即使更新版本也不生效：hpApplyUpdate 自更新只清 Cache Storage/SW、不清 localStorage 的 huipu_pqsdb_frontend_v1 精简版本库缓存，导致前端仍读旧图旧参数；在自更新与深度修复(hpResetLocalCache)流程中加入强制清理 PQS 缓存，确保重建后取云端最新。"
+  "version": 231,
+  "built": "2026-12-03T02:20:12.570Z",
+  "notes": "v231 修复后台无法登录：登录页预填邮箱与管理员白名单误写为 1972838168@qq.com（结尾8168），真实账号是 1972838166@qq.com（结尾8166），导致按预填邮箱登录报「账号或密码错误」。已修正预填邮箱与白名单，并把 admin@huipu-quote.com 一并加入白名单。"
 }
