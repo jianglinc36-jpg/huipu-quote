@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=237', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=238', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v237</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v238</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -1939,15 +1939,15 @@ async function fixAllSpecByTemplate(){
     showTab("db");
   }catch(e){ badge("⚠ 规范失败："+(e.message||e),false,10000); }
 }
-/* v237：按名称自动绑定参数模板。
+/* v238：按名称自动绑定参数模板，并同步规格参数。
+   v237 只写 _tpl 不改 spec_text，导致报价单规格不跟随模板（用户反馈"规格参数模板没同步"）。
+   v238：绑定 _tpl 的同时，用 adminTemplateSpecRows 按新模板重生成 spec_text 写回。
    规则：用产品类别名（归一化后）与模板名精确/包含匹配；类别名匹配不到再用型号名。
-   只更新 _tpl 绑定，不改动参数值/底价/图片/规格文本；无类别或匹配不到的一律跳过。 */
+   参数行/顺序以模板为准、能识别的已选值尽量保留；底价/图片/装箱信息不变。 */
 function autoBindTplMatchName(name){
   var s=adminNormTplName(name); if(!s) return null;
   var L=tplList(), i;
-  // 1) 精确相等（归一化后）
   for(i=0;i<L.length;i++){ var n=adminNormTplName(L[i].name); if(n&&n===s) return L[i]; }
-  // 2) 互相包含，取最长命中（更具体者优）
   var best=null,bestLen=0;
   for(i=0;i<L.length;i++){
     var n2=adminNormTplName(L[i].name); if(!n2) continue;
@@ -1968,26 +1968,33 @@ function autoBindTplByName(){
     var cat=p.category||"";
     var t=autoBindTplMatchName(cat)||autoBindTplMatchName(m);
     if(!t) return;
-    if(t.name===cur) return; // 已绑对
     plan.push({m:m,from:cur||"（未绑定）",to:t.name,by:cat?"类别「"+cat+"」":"型号"});
   });
   if(!plan.length){
-    badge("所有能按名称识别的产品都已绑定对应模板 ✓",true,5000); return;
+    badge("没有能按名称识别的产品（需先给产品设类别，如 壁挂式吹风机 / 折叠吹风机 / 家用吹风机）",false,6000); return;
   }
   var byTo={}; plan.forEach(function(x){ byTo[x.to]=(byTo[x.to]||0)+1; });
   var summary=Object.keys(byTo).map(function(k){ return "· "+k+"："+byTo[k]+" 个"; }).join("\n");
   var preview=plan.slice(0,25).map(function(x){ return x.m+" ["+x.by+"] "+x.from+" → "+x.to; }).join("\n");
   if(plan.length>25) preview+="\n… 其余 "+(plan.length-25)+" 个";
-  var msg="按产品名称自动匹配并绑定参数模板（共 "+plan.length+" 个待调整）：\n\n"+summary
-    +"\n\n明细：\n"+preview+"\n\n说明：只更新模板绑定，不改动参数值/底价/图片/规格文本。\n无类别或名称匹配不到模板的产品将跳过（保持原状）。\n\n确定执行？";
+  var msg="按产品名称自动匹配模板，并把规格参数同步成该模板（共 "+plan.length+" 个）：\n\n"+summary
+    +"\n\n明细：\n"+preview+"\n\n说明：\n· 写入模板绑定，并按该模板重新生成规格参数（报价单里的规格会跟着变）\n· 参数行/顺序以模板为准，能在模板候选里识别的已选值会保留\n· 底价、图片、装箱信息不变；无类别或名称匹配不到模板的产品跳过\n\n确定执行？";
   if(!confirm(msg)) return;
-  plan.forEach(function(x){ batchWriteField(x.m,"_tpl",x.to); });
+  plan.forEach(function(x){
+    batchWriteField(x.m,"_tpl",x.to);       // 先写绑定，effProduct 才能读到新模板
+    var p=effProduct(x.m)||{};
+    var rows=adminTemplateSpecRows(x.m,p); // 按新模板重生成规格
+    if(rows.length){
+      var newSpec=rows.map(function(r){ return r[0]+": "+r[1]; }).join("\n");
+      if(newSpec!==(p.spec_text||"")) batchWriteField(x.m,"spec_text",newSpec);
+    }
+  });
   (async function(){
     try{
       await saveDb();
-      badge("已按名称自动绑定 "+plan.length+" 个产品 ✓",true,6000);
+      badge("已同步 "+plan.length+" 个产品的模板与规格参数 ✓",true,6000);
       showTab("db");
-    }catch(e){ badge("⚠ 绑定保存失败："+(e.message||e),false,10000); }
+    }catch(e){ badge("⚠ 保存失败："+(e.message||e),false,10000); }
   })();
 }
 function ensureSpecDatalists(){
@@ -3366,7 +3373,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 237, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 238, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
