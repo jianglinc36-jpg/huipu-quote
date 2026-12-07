@@ -234,7 +234,7 @@
 <header>
   <div>
     <h1>慧普报价软件 · Huipu Quotation Generator</h1>
-    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v237</span></div>
+    <div class="sub">输入客户信息 + 型号，一键生成专属报价单（Excel / PI / PDF） · <span id="verText">版本 v238</span></div>
   </div>
   <div style="text-align:right">
     <button class="btn sm" id="updBtn" style="margin-bottom:6px;margin-right:6px" title="检查是否有新版本（后台改动需更新后才生效）">🔄 检查更新</button>
@@ -320,7 +320,7 @@
       <summary>定价设置（大数据调价基准）</summary>
       <div class="grid" style="margin-top:10px">
         <div class="field"><label>汇率 RMB→USD</label><input id="cfgRate" value="7.1" type="number" step="0.01"></div>
-        <div class="field"><label>默认加价率 %</label><input id="cfgMarkup" value="30" type="number" step="1"></div>
+        <div class="field"><label>默认加价率 %</label><input id="cfgMarkup" value="0" type="number" step="1"></div>
         <div class="field"><label>FOB 加运费 USD/台</label><input id="cfgFob" value="1.5" type="number" step="0.1"></div>
         <div class="field"><label>小数位</label><input id="cfgDec" value="2" type="number" step="1"></div>
         <div class="field"><label>报价币种</label><select id="cfgCur">
@@ -1630,7 +1630,7 @@ function readTerms(){ return {
   deliveryNote:$("deliveryNote").value, validityNote:$("validityNote").value,
   priceNote:$("priceNote").value, moqText:$("moqText").value, lang:$("lang").value
 };}
-function readCfg(){ return { rate:parseFloat($("cfgRate").value)||7.1, markup:parseFloat($("cfgMarkup").value)||30,
+function readCfg(){ var _mk=parseFloat($("cfgMarkup").value); return { rate:parseFloat($("cfgRate").value)||7.1, markup:isNaN(_mk)?0:_mk, /* v238：默认加价率=0（不加价）；允许填0，修掉旧版 ||30 把0吞掉的 bug */
   fob:parseFloat($("cfgFob").value)||1.5, dec:parseInt($("cfgDec").value)||2, currency:$("cfgCur")?($("cfgCur").value||"USD"):"USD",
   autoTrans:!!($("autoTrans")&&$("autoTrans").checked) }; }
 // 币种换算：内部单价以 USD 为基准，CNY = USD × 汇率
@@ -1693,7 +1693,10 @@ function restore(){
     $("deliveryNote").value=t.deliveryNote||""; $("validityNote").value=t.validityNote||""; $("priceNote").value=t.priceNote||""; $("moqText").value=t.moqText||"";
     if(t.lang && LANGS[t.lang]) $("lang").value=t.lang;
   }
-  const cfg=loadJSON(CFG_KEY,null); if(cfg){ $("cfgRate").value=cfg.rate;$("cfgMarkup").value=cfg.markup;$("cfgFob").value=cfg.fob;$("cfgDec").value=cfg.dec; if($("cfgCur")) $("cfgCur").value=cfg.currency||"USD"; if(cfg.autoTrans!==undefined&&$("autoTrans")) $("autoTrans").checked=cfg.autoTrans; }
+  /* v238：一次性迁移——默认加价率改为 0（不加价）。老员工端本机已存的旧加价率(如 30/1)会被重置为 0 一次；
+     迁移标记记下后不再重置，之后用户可在定价设置里自行修改。云端若后台下发了 cfg 仍以云端为准。 */
+  try{ if(!localStorage.getItem("huipu_markup0_v1")){ var _c=loadJSON(CFG_KEY,null)||{}; _c.markup=0; saveJSON(CFG_KEY,_c); localStorage.setItem("huipu_markup0_v1","1"); } }catch(e){}
+  const cfg=loadJSON(CFG_KEY,null); if(cfg){ $("cfgRate").value=cfg.rate;$("cfgMarkup").value=cfg.markup!=null?cfg.markup:0;$("cfgFob").value=cfg.fob;$("cfgDec").value=cfg.dec; if($("cfgCur")) $("cfgCur").value=cfg.currency||"USD"; if(cfg.autoTrans!==undefined&&$("autoTrans")) $("autoTrans").checked=cfg.autoTrans; }
   // 每次打开页面一律空白清单（无型号信息），需要时再添加；数据已随导出存档云端
   items=[];
 }
@@ -6517,7 +6520,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
   if('serviceWorker' in navigator && location.protocol!=='file:'){
     window.addEventListener('load',function(){
       try{
-        navigator.serviceWorker.register('./sw.js?v=237', { updateViaCache: 'none' }).then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=238', { updateViaCache: 'none' }).then(function(reg){
           try{ if(reg && reg.update) reg.update(); }catch(e){}
         }).catch(function(e){ /* offline not critical */ });
       }catch(e){}
@@ -6716,7 +6719,7 @@ window.addEventListener("load",function(){ try{ pv90TagCards(); }catch(e){} });
         2) 发现新版 → 自动清 Service Worker + Cache Storage 后整页重载；
         3) 启动即查、每 5 分钟查、切回前台也查；带防抖避免 CDN 未同步时反复刷新。 */
 (function(){
-  var APP_VER = 237;
+  var APP_VER = 238;
   var CHECK_MS = 5 * 60 * 1000;         // 定时检查间隔
   var AUTO_GAP = 30 * 60 * 1000;        // 两次「自动整页更新」的最小间隔（防 CDN 延迟造成刷新循环）
   var BOOT_GRACE = 60000;               // 打开后 60 秒内允许无感自动更新
