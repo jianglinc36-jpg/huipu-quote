@@ -90,7 +90,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       try {
-        navigator.serviceWorker.register('./sw.js?v=235', { updateViaCache: 'none' }).then(function (reg) {
+        navigator.serviceWorker.register('./sw.js?v=236', { updateViaCache: 'none' }).then(function (reg) {
           try { if (reg && reg.update) reg.update(); } catch (e) {}
         }).catch(function () {});
       } catch (e) {}
@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand2)}
 
 <header>
   <h1>🏭 慧普报价 · 后台管理</h1>
-  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v235</span></span>
+  <span class="hint" style="color:#cfe0f2">数据与报价软件实时互通 · <span id="adminVer">v236</span></span>
   <span class="sp"></span>
   <span class="who" id="whoBox"></span>
   <button id="btnOpenApp">打开报价软件</button>
@@ -873,7 +873,10 @@ async function loadSysAndDb(){
       DB.deleted=DB.deleted||{};
       SYS=_bk.st[SYS_KEY]||{features:{},settings:{}};
       window.__hpStateFromBak=true;
-      try{ badge('⚠ 云端暂时读不到，已显示本机上次备份（'+stateBakAge()+'）。数据没丢；请先退出重新登录再刷新，期间不要点保存。',false,14000); }catch(_){ }
+      /* v236：备份数据已是完整可用快照，必须置 ready=true，否则「固定参数模板」
+         会被「云端资料库仍在加载」永久挡住（用户明明看到资料库并能勾选）。 */
+      window.__hpAdminDataReady=true;
+      try{ badge('⚠ 云端暂时读不到，已显示本机上次备份（'+stateBakAge()+'）。数据没丢；可继续编辑模板/资料库，保存时会重新同步云端。',false,14000); }catch(_){ }
       try{ var _sb=$("sysBadge"); if(_sb) _sb.style.background='#9a5b00'; }catch(_){ }
     }else{
       try{ badge('云端数据加载失败：'+(e.message||e)+'（请确认已登录同一账号后刷新）',false,14000); }catch(_){ }
@@ -2107,8 +2110,13 @@ function defaultTpl(list){
 }
 function openTemplate(){
   /* v217：云端资料库/模板还没加载完就打开本页，会读到空模板并报「模板为空，没有可应用的内容」。
-     这里直接提示稍候，不生成空表单，避免误点「应用到勾选产品」把产品写成空参数。 */
-  if(!window.__hpAdminDataReady){
+     这里直接提示稍候，不生成空表单，避免误点「应用到勾选产品」把产品写成空参数。
+     v236：兜底——若资料库/模板数据其实已到位（PRODUCTS 有型号 或 已有模板），
+     即使 ready 标志因云端读取失败未被置位，也允许打开，避免明明有数据却打不开模板。 */
+  var _dataReady = window.__hpAdminDataReady ||
+    ((typeof PRODUCTS!=="undefined" && PRODUCTS && PRODUCTS.length>0) ||
+     (SYS && SYS.settings && SYS.settings.dbTemplates && SYS.settings.dbTemplates.length>0));
+  if(!_dataReady){
     try{ badge('云端资料库仍在加载，请稍候 2 秒再打开「固定参数模板」',false,4000); }catch(e){}
     return;
   }
@@ -3305,7 +3313,7 @@ window.addEventListener("load",function(){
 <script>
 /* ===== v140 后台自更新（提醒 + 一键更新，避免后台跑旧代码写出旧格式数据） ===== */
 (function(){
-  var ADMIN_VER = 235, _busy=false, _bar=null, _remote=0;
+  var ADMIN_VER = 236, _busy=false, _bar=null, _remote=0;
   function toast(t,ms){
     try{ var b=document.getElementById('sysBadge'); if(b){ b.textContent=t; b.style.display='block'; setTimeout(function(){ b.style.display='none'; }, ms||4000); return; } }catch(e){}
     try{ console.log(t); }catch(e){}
